@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import platform
+import re
 import secrets
 import socket
 import time
@@ -44,17 +45,17 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 logger = logging.getLogger("jarvis.ai")
 
 # --- Groq-only AI configuration ---------------------------------------------------
-# Groq's OpenAI-compatible API is the sole LLM provider in this build.
-# GPT-OSS 20B is the low-latency primary. Independent Groq-hosted model IDs
-# are tried in order only when the previous model returns an error.
-DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
-DEFAULT_GROQ_FALLBACKS = "openai/gpt-oss-120b,qwen/qwen3.8-27b"
+# All inference requests go to Groq. The only default model is Qwen hosted by Groq.
+# The /openai/v1 URL path is Groq's compatibility route, not an OpenAI service.
+# OpenAI-developed model IDs and Gemini references are rejected from model config.
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
+DEFAULT_GROQ_FALLBACKS = ""
 GROQ_CONNECT_TIMEOUT_SECONDS = 3
 GROQ_READ_TIMEOUT_SECONDS = 8
 GROQ_TOTAL_BUDGET_SECONDS = 20
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-app = FastAPI(title="JARVIS AI", version="3.2.0")
+app = FastAPI(title="JARVIS AI", version="4.0.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 pair_codes: dict[str, dict[str, Any]] = {}
@@ -78,7 +79,7 @@ ALLOWED_KEYS = {
 
 class ConversationMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(min_length=1, max_length=4000)
+    content: str = Field(min_length=1, max_length=16000)
 
 
 class ChatRequest(BaseModel):
@@ -223,16 +224,21 @@ def safe_workspace_path(name: str) -> Path:
 
 
 def groq_model_chain() -> list[str]:
-    """Return the configured Groq model and distinct Groq-only fallbacks."""
+    """Return allowed Groq-hosted model IDs, excluding OpenAI and Gemini models."""
     primary = os.getenv("GROQ_MODEL_NAME", "").strip() or DEFAULT_GROQ_MODEL
     raw_fallbacks = os.getenv("GROQ_FALLBACK_MODELS")
     if raw_fallbacks is None:
         raw_fallbacks = DEFAULT_GROQ_FALLBACKS
     chain: list[str] = []
-    for name in [primary, *raw_fallbacks.split(",")]:
-        name = name.strip()
-        if name and name not in chain:
-            chain.append(name)
+    for raw_name in [primary, *raw_fallbacks.split(",")]:
+        name = raw_name.strip()
+        if not name or name in chain:
+            continue
+        lowered = name.lower()
+        if lowered.startswith("openai/") or "gemini" in lowered:
+            logger.warning("Skipping blocked non-JARVIS model ID in Groq config: %s", name)
+            continue
+        chain.append(name)
     return chain
 
 
@@ -265,7 +271,7 @@ def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, mode
     if isinstance(contents, list):
         for item in contents[-17:]:
             if isinstance(item, dict) and item.get("role") in {"user", "assistant"}:
-                content = str(item.get("content", ""))[:4000]
+                content = str(item.get("content", ""))[:6000]
                 if content.strip():
                     messages.append({"role": item["role"], "content": content})
     else:
@@ -280,17 +286,17 @@ def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, mode
     }
     if options.get("response_mime_type") == "application/json":
         payload["response_format"] = {"type": "json_object"}
-    if model.startswith("openai/gpt-oss-"):
-        payload["reasoning_effort"] = "low"
-        if "response_format" in payload:
-            payload["reasoning_format"] = "hidden"
+    # Qwen's default no-reasoning mode is fastest for normal chat. We deliberately
+    # do not send vendor-specific reasoning parameters unless explicitly configured.
+    if options.get("reasoning_effort"):
+        payload["reasoning_effort"] = str(options["reasoning_effort"])
 
     started = time.monotonic()
     response = requests.post(
         GROQ_API_URL,
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         json=payload,
-        timeout=(GROQ_CONNECT_TIMEOUT_SECONDS, GROQ_READ_TIMEOUT_SECONDS),
+        timeout=(GROQ_CONNECT_TIMEOUT_SECONDS, int(options.get("read_timeout_seconds", GROQ_READ_TIMEOUT_SECONDS))),
     )
     if response.status_code >= 400:
         detail = response.text[:500].replace(api_key, "[REDACTED_GROQ_API_KEY]")
@@ -461,20 +467,45 @@ def run_local_tool(message: str) -> dict[str, Any] | None:
     return None
 
 
+def is_code_request(message: str, history: list[dict[str, str]] | None = None) -> bool:
+    """Detect explicit code tasks, including short follow-ups such as 'do it'."""
+    recent_user_text = " ".join(
+        str(item.get("content", ""))
+        for item in (history or [])[-8:]
+        if item.get("role") == "user"
+    )
+    text = f"{recent_user_text} {message}".lower()
+    patterns = (
+        r"\b(write|create|make|build|generate|develop|implement|code|program|script)\b",
+        r"\b(python|javascript|typescript|java|c\+\+|html|css|sql|react|fastapi)\b",
+        r"\b(debug|fix|refactor|function|class|algorithm)\b",
+    )
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
 def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
     if not os.getenv("GROQ_API_KEY", "").strip():
         return {"kind": "chat", "message": "Groq is not configured. Add GROQ_API_KEY in Render Environment."}
-    instruction = """You are JARVIS, a browser-based AI assistant with a local companion. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). If the request is a normal question, use kind='chat', answer in message, and steps=[]. If the user asks for computer tasks, use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never propose shell commands, scripts, arbitrary file access, deleting data, sending messages, purchases, account changes, payments, security setting changes, or actions outside this list. Never claim tasks have happened. Each step is presented for user approval separately in the browser and must receive a second approval in the companion terminal. For multi-step tasks, order the steps logically. If the user asks for unsupported or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask the user or explain what information is needed. For text entry, only propose type_text when the requested exact text is clear."""
+    code_mode = is_code_request(message, history)
+    instruction = """You are JARVIS, a capable browser-based AI assistant with a local companion and private workspace. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). For normal questions use kind='chat', put the answer in message, and steps=[]. For computer-control tasks use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED computer actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never claim a computer action has happened before approval and confirmation. Each computer step requires approval in the browser and a second approval in the companion terminal. Do not execute code, run shell commands, or access arbitrary files on the user's computer. However, you ARE able to write, explain, debug, and provide complete runnable code directly in your chat response. NEVER tell the user that you cannot write code or cannot create a program. For code requests, answer with kind='chat' and put the entire solution in the message using Markdown fenced code blocks. For every other requested deliverable (letters, reports, plans, explanations, formulas, tables, outlines, messages, and similar work), include the complete useful content directly in the chat message rather than merely describing what could be created or sending the user to another page. Include the filename in the fence where possible, e.g. ```python filename=even_numbers.py. Add concise run instructions and explain assumptions. For multiple files, give one named code block per file. Do not claim the program has been run, tested, or saved unless that actually occurred. If the user wants a file, explain that they can use the code block's Download or Save to My Files controls. If the user asks for unsupported computer automation or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask for the missing information. For text entry through the companion, only propose type_text when the exact text is clear."""
+    if code_mode:
+        instruction += "\nCODE TASK CONTEXT: The current request or recent conversation asks for programming help. Do the coding task now; do not ask whether the user wants you to proceed. Give a complete, useful implementation rather than merely describing an approach."
     try:
         context = [
-            {"role": item.get("role"), "content": str(item.get("content", ""))[:4000]}
+            {"role": item.get("role"), "content": str(item.get("content", ""))[:6000]}
             for item in (history or [])[-16:]
             if item.get("role") in {"user", "assistant"} and str(item.get("content", "")).strip()
         ]
         context.append({"role": "user", "content": message})
         response = generate_with_groq(
             context,
-            {"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 900},
+            {
+                "response_mime_type": "application/json",
+                "system_instruction": instruction,
+                "temperature": 0.2,
+                "max_output_tokens": 4096 if code_mode else 1200,
+                "read_timeout_seconds": 20 if code_mode else GROQ_READ_TIMEOUT_SECONDS,
+            },
         )
         model_used = getattr(response, "model", None)
         latency_ms = getattr(response, "elapsed_ms", None)
@@ -482,9 +513,9 @@ def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None) -> 
             raw = json.loads(response.text or "{}")
         except json.JSONDecodeError:
             # The model answered but not as clean JSON (for example a truncated reply): show it as chat text.
-            return {"kind": "chat", "message": str(response.text or "JARVIS could not prepare a response.")[:4000], "model": model_used, "latency_ms": latency_ms}
+            return {"kind": "chat", "message": str(response.text or "JARVIS could not prepare a response.")[:16000], "model": model_used, "latency_ms": latency_ms}
         kind = raw.get("kind")
-        answer = str(raw.get("message", "JARVIS could not prepare a response."))[:4000]
+        answer = str(raw.get("message", "JARVIS could not prepare a response."))[:16000]
         if kind != "plan":
             return {"kind": "chat", "message": answer, "model": model_used, "latency_ms": latency_ms}
         raw_steps = raw.get("steps", [])

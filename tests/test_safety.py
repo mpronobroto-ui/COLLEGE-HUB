@@ -14,6 +14,7 @@ from app.main import (
     groq_model_chain,
     normalize_action,
     parse_ai_plan,
+    is_code_request,
     validate_http_url,
 )
 
@@ -71,8 +72,8 @@ class GroqOnlyTests(unittest.TestCase):
     def setUp(self):
         self.env = patch.dict(os.environ, {
             "GROQ_API_KEY": "test-groq-key",
-            "GROQ_MODEL_NAME": "openai/gpt-oss-20b",
-            "GROQ_FALLBACK_MODELS": "openai/gpt-oss-120b,qwen/qwen3.8-27b",
+            "GROQ_MODEL_NAME": "qwen/qwen3.8-27b",
+            "GROQ_FALLBACK_MODELS": "",
         }, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
@@ -80,18 +81,18 @@ class GroqOnlyTests(unittest.TestCase):
     def test_default_model_chain_contains_only_groq_models(self):
         with patch.dict(os.environ, {"GROQ_MODEL_NAME": ""}, clear=True):
             chain = groq_model_chain()
-        self.assertEqual(chain, ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
+        self.assertEqual(chain, ["qwen/qwen3.8-27b"])
 
     def test_model_chain_deduplicates_and_respects_configuration(self):
-        with patch.dict(os.environ, {"GROQ_MODEL_NAME": "openai/gpt-oss-20b", "GROQ_FALLBACK_MODELS": "openai/gpt-oss-20b,openai/gpt-oss-120b"}):
-            self.assertEqual(groq_model_chain(), ["openai/gpt-oss-20b", "openai/gpt-oss-120b"])
+        with patch.dict(os.environ, {"GROQ_MODEL_NAME": "qwen/qwen3.8-27b", "GROQ_FALLBACK_MODELS": "qwen/qwen3.8-27b,llama-3.3-70b-versatile,openai/gpt-oss-20b,gemini-3.5-flash"}):
+            self.assertEqual(groq_model_chain(), ["qwen/qwen3.8-27b", "llama-3.3-70b-versatile"])
 
     def test_api_call_uses_groq_chat_completions_and_json_mode(self):
         response_json = json.dumps({"kind": "chat", "message": "Hello", "steps": []})
         with patch("app.main.requests.post", return_value=FakeResponse(content=response_json)) as post:
-            result = _generate_with_groq_model("hi", {"response_mime_type": "application/json"}, "openai/gpt-oss-20b")
+            result = _generate_with_groq_model("hi", {"response_mime_type": "application/json"}, "qwen/qwen3.8-27b")
         self.assertEqual(result.text, response_json)
-        self.assertEqual(result.model, "openai/gpt-oss-20b")
+        self.assertEqual(result.model, "qwen/qwen3.8-27b")
         self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
         self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-groq-key")
@@ -102,18 +103,19 @@ class GroqOnlyTests(unittest.TestCase):
                 {"role": "user", "content": "My name is J"},
                 {"role": "assistant", "content": "Hello J"},
                 {"role": "user", "content": "What is my name?"},
-            ], None, "openai/gpt-oss-20b")
+            ], None, "qwen/qwen3.8-27b")
         sent = post.call_args.kwargs["json"]["messages"]
         self.assertEqual([item["role"] for item in sent], ["user", "assistant", "user"])
         self.assertIn("My name is J", sent[0]["content"])
 
     def test_fallback_moves_to_next_groq_model(self):
         from app.main import _generate_with_groq_model
-        success = SimpleNamespace(text="backup worked", model="openai/gpt-oss-120b", elapsed_ms=5)
-        with patch("app.main._generate_with_groq_model", side_effect=[GroqAPIError(503, "busy"), success]) as call:
-            result = generate_with_groq("hello")
+        success = SimpleNamespace(text="backup worked", model="llama-3.3-70b-versatile", elapsed_ms=5)
+        with patch.dict(os.environ, {"GROQ_FALLBACK_MODELS": "llama-3.3-70b-versatile"}):
+            with patch("app.main._generate_with_groq_model", side_effect=[GroqAPIError(503, "busy"), success]) as call:
+                result = generate_with_groq("hello")
         self.assertEqual(result.text, "backup worked")
-        self.assertEqual([c.args[2] for c in call.call_args_list], ["openai/gpt-oss-20b", "openai/gpt-oss-120b"])
+        self.assertEqual([c.args[2] for c in call.call_args_list], ["qwen/qwen3.8-27b", "llama-3.3-70b-versatile"])
 
     def test_invalid_credentials_do_not_waste_time_on_fallbacks(self):
         with patch("app.main._generate_with_groq_model", side_effect=GroqAPIError(401, "invalid")) as call:
@@ -131,22 +133,46 @@ class GroqOnlyTests(unittest.TestCase):
             {"action": "open_app", "params": {"app": "notepad"}},
             {"action": "type_text", "params": {"text": "Hello from JARVIS", "target_app": "notepad"}},
         ]}
-        response = SimpleNamespace(text=json.dumps(payload), model="openai/gpt-oss-20b", elapsed_ms=123)
+        response = SimpleNamespace(text=json.dumps(payload), model="qwen/qwen3.8-27b", elapsed_ms=123)
         with patch("app.main.generate_with_groq", return_value=response) as call:
             result = parse_ai_plan("Open Notepad and type hello", [{"role": "user", "content": "Can you help?"}])
         self.assertEqual(result["kind"], "plan")
         self.assertEqual([step["action"] for step in result["steps"]], ["open_app", "type_text"])
-        self.assertEqual(result["model"], "openai/gpt-oss-20b")
+        self.assertEqual(result["model"], "qwen/qwen3.8-27b")
         self.assertEqual(result["latency_ms"], 123)
         self.assertEqual(call.call_args.args[0][-1]["content"], "Open Notepad and type hello")
 
     def test_unsafe_ai_plan_is_rejected(self):
         payload = {"kind": "plan", "message": "Run a command.", "steps": [{"action": "execute_shell", "params": {"cmd": "whoami"}}]}
-        response = SimpleNamespace(text=json.dumps(payload), model="openai/gpt-oss-20b", elapsed_ms=10)
+        response = SimpleNamespace(text=json.dumps(payload), model="qwen/qwen3.8-27b", elapsed_ms=10)
         with patch("app.main.generate_with_groq", return_value=response):
             result = parse_ai_plan("Run a shell command")
         self.assertEqual(result["kind"], "chat")
         self.assertIn("safe action plan", result["message"])
+
+    def test_openai_and_gemini_model_ids_are_filtered(self):
+        with patch.dict(os.environ, {
+            "GROQ_MODEL_NAME": "openai/gpt-oss-20b",
+            "GROQ_FALLBACK_MODELS": "gemini-3.5-flash,openai/gpt-oss-120b,qwen/qwen3.8-27b",
+        }):
+            self.assertEqual(groq_model_chain(), ["qwen/qwen3.8-27b"])
+
+    def test_code_requests_include_short_followups(self):
+        history = [{"role": "user", "content": "Write a Python program to print even numbers."}]
+        self.assertTrue(is_code_request("do it", history))
+        self.assertTrue(is_code_request("Build a JavaScript calculator"))
+        self.assertFalse(is_code_request("What is the weather today?"))
+
+    def test_code_mode_requests_complete_markdown_code(self):
+        payload = {"kind": "chat", "message": "Here is the program:\n```python filename=even_numbers.py\nfor n in range(2, 11, 2):\n    print(n)\n```", "steps": []}
+        response = SimpleNamespace(text=json.dumps(payload), model="qwen/qwen3.8-27b", elapsed_ms=123)
+        with patch("app.main.generate_with_groq", return_value=response) as call:
+            result = parse_ai_plan("do it", [{"role": "user", "content": "Write a Python program for even numbers"}])
+        self.assertEqual(result["kind"], "chat")
+        self.assertIn("```python filename=even_numbers.py", result["message"])
+        options = call.call_args.args[1]
+        self.assertEqual(options["max_output_tokens"], 4096)
+        self.assertIn("NEVER tell the user that you cannot write code", options["system_instruction"])
 
     def test_provider_error_is_reported_without_key_disclosure(self):
         with patch("app.main.generate_with_groq", side_effect=GroqAPIError(429, "quota reached")):

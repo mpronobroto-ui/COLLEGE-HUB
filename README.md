@@ -6,14 +6,19 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 
 ### Groq AI assistant
 - Groq Chat Completions API is the only language-model provider. There are no other AI SDKs, provider keys, or provider fallbacks in this project.
-- Default fast model: `openai/gpt-oss-20b`.
-- Configurable Groq-only fallback chain: `openai/gpt-oss-120b` and `qwen/qwen3.8-27b` by default.
+- Default model: `qwen/qwen3.8-27b` served through Groq. No OpenAI-developed model IDs or Gemini integration are used.
+- Optional fallback IDs can be configured only after verifying that they are non-OpenAI models enabled for your Groq account.
 - Short connect/read timeouts, ordered fallback rotation, clear HTTP error messages, and per-request model/latency reporting.
 - Conversation context is sent to Groq from the active conversation (up to 16 previous messages). The browser stores the local conversation list in its own local storage.
 - JSON task planning is validated server-side before any desktop plan reaches the companion.
 - Authenticated **Test Groq connection** diagnostic in Cloud monitor.
 
 ### Upgraded assistant interface
+- JARVIS 4.0 three-column layout inspired by the supplied visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
+- Agent shortcuts start a real chat prompt; Tools menu links to existing Data Studio, My Files, My Computer, and Cloud Monitor panels. The sidebar can collapse on mobile.
+- All assistant deliverables are written directly in the conversation. Code appears in visible fenced blocks with Copy code, Download, and Save to My Files actions; normal writing and explanations remain in the same chat thread.
+- Code-writing mode: JARVIS provides complete runnable programs in named Markdown code blocks, also recognizing short follow-ups such as “do it” after a coding request.
+- Each generated code block includes Copy code, Download, and an explicit Save to My Files action. Code is never silently executed or saved.
 - Premium responsive dashboard with dark/light themes and compact mobile layout.
 - Local conversation history with search, new conversation, clear conversation, and Markdown export.
 - Copy response, browser text-to-speech, and speech-to-text input where supported.
@@ -49,13 +54,13 @@ Create a Groq API key at <https://console.groq.com/keys>. In Render, open **jarv
 | Key | Value |
 |---|---|
 | `GROQ_API_KEY` | Your private Groq API key |
-| `GROQ_MODEL_NAME` | `openai/gpt-oss-20b` |
-| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-120b,qwen/qwen3.8-27b` |
+| `GROQ_MODEL_NAME` | `qwen/qwen3.8-27b` |
+| `GROQ_FALLBACK_MODELS` | *(blank by default; optional verified non-OpenAI model IDs)* |
 | `JARVIS_ADMIN_PASSWORD` | Unique password of at least 12 characters |
 | `JARVIS_SECRET_KEY` | Random secret of at least 32 characters |
 | `OPENWEATHER_API_KEY` | Optional; only required for live weather lookups |
 
-Model IDs and availability can vary by Groq account, plan, or deprecation. Check Groq's current [supported models](https://console.groq.com/docs/models) and [deprecation notices](https://console.groq.com/docs/deprecations) before changing the model chain. The primary model is tried first. Backups are tried only when a preceding request fails, so fallback is not a parallel request and can add delay during provider outages.
+`qwen/qwen3.8-27b` is currently listed by Groq as a preview model, so it may be changed or removed. Requests are sent to `api.groq.com`; the `/openai/v1/` segment in Groq’s documented compatibility URL is only an API route format and does not select an OpenAI model or send requests to OpenAI. Model IDs and availability can vary by Groq account, plan, or deprecation. Check Groq's current [supported models](https://console.groq.com/docs/models) and [deprecation notices](https://console.groq.com/docs/deprecations) before changing the model chain. The primary model is tried first. Backups are tried only when a preceding request fails, so fallback is not a parallel request and can add delay during provider outages. The application filters out model IDs under the `openai/` namespace and any Gemini-named model IDs.
 
 Generate a secret locally in PowerShell:
 

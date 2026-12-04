@@ -16,8 +16,8 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL_NAME
-        value: openai/gpt-oss-20b
+        value: qwen/qwen3.8-27b
       - key: GROQ_FALLBACK_MODELS
-        value: openai/gpt-oss-120b,qwen/qwen3.8-27b
+        value: ""
       - key: OPENWEATHER_API_KEY
         sync: false

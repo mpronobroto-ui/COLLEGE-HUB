@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#080e19">
   <meta name="description" content="JARVIS private AI workspace powered entirely by Groq.">
-  <title>JARVIS — Personal AI Workspace</title>
+  <title>JARVIS AI v4.0 — Personal Workspace</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
@@ -25,22 +25,35 @@
 </div>
 
 <div class="app-shell" id="appShell" hidden>
-  <aside class="sidebar">
-    <div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div>
-    <button class="new-chat" id="newChat"><span>＋</span> New conversation <kbd>⌘ K</kbd></button>
-    <div class="history-head"><span class="side-label">RECENT CONVERSATIONS</span><span class="history-count" id="historyCount">0</span></div>
-    <input id="historySearch" class="history-search" type="search" placeholder="Search history…" aria-label="Search conversations">
+  <aside class="icon-rail" aria-label="Main navigation">
+    <div class="rail-brand" title="JARVIS">J<span></span></div>
+    <nav class="rail-nav">
+      <button class="rail-link nav active" data-panel="chat" title="Chat" aria-label="Chat"><span>✧</span><small>Chat</small></button>
+      <button class="rail-link nav" data-panel="analysis" title="Data studio" aria-label="Data studio"><span>▥</span><small>Data</small></button>
+      <button class="rail-link nav" data-panel="companion" title="My computer" aria-label="My computer"><span>⌘</span><small>PC</small></button>
+      <button class="rail-link nav" data-panel="files" title="My files" aria-label="My files"><span>▤</span><small>Files</small></button>
+      <button class="rail-link nav" data-panel="system" title="Cloud monitor" aria-label="Cloud monitor"><span>⌁</span><small>Monitor</small></button>
+      <button class="rail-link nav" data-panel="activity" title="Activity and security" aria-label="Activity and security"><span>◷</span><small>Security</small></button>
+    </nav>
+    <div class="rail-bottom"><button id="railProfile" class="rail-profile" title="Sign out" aria-label="Sign out">J</button></div>
+  </aside>
+
+  <aside class="sidebar" id="conversationSidebar">
+    <div class="sidebar-head"><div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div><span class="version-tag">AI WORKSPACE</span></div>
+    <button class="new-chat" id="newChat"><span>＋</span> New chat <kbd>⌘ K</kbd></button>
+    <div class="sidebar-search-wrap"><input id="historySearch" class="history-search" type="search" placeholder="⌕  Search chats…" aria-label="Search conversations"><button class="search-shortcut" type="button" title="Focus chat search" id="focusSearch">⌕</button></div>
+    <div class="history-head"><span class="side-label">RECENT CHATS</span><span class="history-count" id="historyCount">0</span></div>
     <div id="historyList" class="history-list"><div class="history-empty">Your conversations will appear here.</div></div>
     <div class="sidebar-divider"></div>
-    <div class="side-label">WORKSPACE</div>
-    <nav class="nav-list">
-      <button class="nav active" data-panel="chat"><span class="nav-icon">✧</span><span>Assistant</span><kbd>1</kbd></button>
-      <button class="nav" data-panel="companion"><span class="nav-icon">⌘</span><span>My computer</span></button>
-      <button class="nav" data-panel="analysis"><span class="nav-icon">▥</span><span>Data studio</span></button>
-      <button class="nav" data-panel="files"><span class="nav-icon">▤</span><span>My files</span></button>
-      <button class="nav" data-panel="system"><span class="nav-icon">⌁</span><span>Cloud monitor</span></button>
-      <button class="nav" data-panel="activity"><span class="nav-icon">◷</span><span>Activity & security</span></button>
-    </nav>
+    <div class="agents-heading"><div><span class="side-label">YOUR AI AGENTS</span><small>Quick-start assistants</small></div><span class="agent-count">06</span></div>
+    <div class="agent-list" id="agentList">
+      <button class="agent-card" data-prompt="Act as my senior programming mentor. Help me write, debug and understand complete runnable code. Start by asking what I want to build only when essential details are missing."><span class="agent-avatar avatar-code">⌘</span><span class="agent-info"><b>Coding Help</b><small>Build apps, scripts and projects</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-prompt="Act as a data analyst. Help me inspect datasets, choose appropriate methods, explain findings and create clear reports."><span class="agent-avatar avatar-data">▥</span><span class="agent-info"><b>Data Analyst</b><small>Understand data and trends</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-prompt="Act as my study tutor. Explain topics step by step, use examples, and quiz me when useful."><span class="agent-avatar avatar-study">✎</span><span class="agent-info"><b>Study Tutor</b><small>Learn and practise concepts</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-prompt="Act as a product and project planner. Help me turn an idea into requirements, architecture, milestones, risks and an implementation plan."><span class="agent-avatar avatar-plan">◇</span><span class="agent-info"><b>Project Planner</b><small>Turn ideas into roadmaps</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-prompt="Act as a professional content writer. Create clear, engaging writing in the tone and format I request."><span class="agent-avatar avatar-write">✧</span><span class="agent-info"><b>Content Writer</b><small>Draft and refine writing</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-prompt="Act as a practical travel planner. Help compare destinations, organise itineraries, and make clear travel checklists. Distinguish estimates from verified current details."><span class="agent-avatar avatar-travel">➤</span><span class="agent-info"><b>Travel Guide</b><small>Plan trips and itineraries</small></span><span class="agent-status"></span></button>
+    </div>
     <div class="sidebar-spacer"></div>
     <div class="provider-card"><div class="provider-top"><span class="provider-led" id="providerLed"></span><b id="providerStatus">Checking provider</b><span class="provider-chip">AI</span></div><div class="provider-name">Groq Cloud</div><div class="provider-model" id="sidebarModel">Model status loading…</div></div>
     <div class="side-bottom"><div class="profile-avatar">J</div><div class="profile-copy"><b>Workspace owner</b><small id="connection">Private session</small></div><button id="logoutBtn" class="icon-plain" title="Sign out" aria-label="Sign out">↗</button></div>
@@ -48,7 +61,7 @@
 
   <main class="main">
     <header class="topbar">
-      <div class="topbar-title"><span class="eyebrow" id="breadcrumb">WORKSPACE / ASSISTANT</span><h1 id="pageTitle">How can I help?</h1></div>
+      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.0</h1></div>
       <div class="topbar-actions">
         <div class="connection-pill"><i></i><span>PRIVATE SESSION</span></div>
         <div class="ai-pill" id="aiProviderBadge"><span class="provider-mini-led"></span> GROQ <span class="pill-divider"></span><small id="headerModel">Connecting…</small></div>
@@ -59,24 +72,26 @@
 
     <section class="panel active" id="chatPanel">
       <div class="welcome" id="welcome">
-        <div class="welcome-kicker"><span class="pulse-ring"></span> JARVIS SYSTEM ONLINE</div>
-        <div class="hero-orb"><div class="orb-ring ring-one"></div><div class="orb-ring ring-two"></div><div class="orb-core">J</div></div>
-        <h2>Intelligence, at your command.</h2>
-        <p>Ask anything, build ideas, analyze information, or plan safe tasks for your connected computer.</p>
+        <div class="welcome-kicker"><span class="pulse-ring"></span> GROQ INTELLIGENCE ONLINE</div>
+        <div class="hero-orb" aria-hidden="true"><div class="orb-ring ring-one"></div><div class="orb-ring ring-two"></div><div class="orb-core"><span>J</span></div><i class="orb-glint"></i></div>
+        <h2>I’m your AI assistant.<br>How can I assist you today?</h2>
+        <p>Write a question, describe an idea, or ask JARVIS to create a complete program. Your answers and code appear directly in this chat.</p>
+        <div class="agents-title-row"><span>Your AI agents</span><small>Choose a starting point</small></div>
         <div class="suggestions">
-          <button data-prompt="Explain a difficult concept with a simple analogy and an example."><span class="suggestion-icon">✧</span><span><b>Learn something</b><small>Break down complex topics</small></span><i>↗</i></button>
-          <button data-prompt="Help me create a practical Python project roadmap with milestones."><span class="suggestion-icon">⌘</span><span><b>Build a project</b><small>Plan and organize your work</small></span><i>↗</i></button>
-          <button data-prompt="Give me a concise checklist to improve my productivity today."><span class="suggestion-icon">☷</span><span><b>Get organized</b><small>Turn goals into action</small></span><i>↗</i></button>
-          <button data-prompt="Open Notepad and type: Hello from JARVIS."><span class="suggestion-icon">▣</span><span><b>Control my PC</b><small>Use approved desktop actions</small></span><i>↗</i></button>
+          <button data-prompt="Act as my senior programming mentor. Write a complete runnable Python program that prints all even numbers from 1 to 100. Put the entire code in a named Markdown code block, then explain how to run it."><span class="suggestion-icon suggestion-code">⌘</span><span><b>Coding Help</b><small>Programs, debugging and development</small></span><i>↗</i></button>
+          <button data-prompt="Act as a study tutor. Explain a difficult CSE or AI/ML concept with a simple analogy, a worked example and a short quiz."><span class="suggestion-icon suggestion-study">✎</span><span><b>Study Tutor</b><small>Understand concepts step by step</small></span><i>↗</i></button>
+          <button data-prompt="Act as a data analyst. Show me how to explore a dataset, identify patterns and create a concise report. Provide example Python code where helpful."><span class="suggestion-icon suggestion-data">▥</span><span><b>Data Analysis</b><small>Insights, charts and Python workflows</small></span><i>↗</i></button>
+          <button data-prompt="Act as a project architect. Help me turn an app idea into a complete system design, folder structure, database schema and step-by-step development roadmap."><span class="suggestion-icon suggestion-plan">◇</span><span><b>Build a Project</b><small>Architecture and implementation plans</small></span><i>↗</i></button>
         </div>
+        <div class="welcome-model-row"><span class="model-chip"><i></i> GROQ</span><span class="model-chip model-name-chip" id="welcomeModel">Model loading…</span><span class="model-chip">Private workspace</span></div>
       </div>
       <div class="messages" id="messages" aria-live="polite"></div>
       <div class="composer-area">
         <form id="chatForm" class="composer">
           <textarea id="message" rows="1" placeholder="Message JARVIS…" required maxlength="8000" aria-label="Message JARVIS"></textarea>
-          <div class="composer-tools"><div class="composer-hint"><span>↵</span> Enter to send <span>·</span> Shift + Enter for new line</div><div class="composer-buttons"><button type="button" id="voiceBtn" class="composer-icon" title="Voice input" aria-label="Voice input">◖</button><button id="sendButton" class="send" type="submit" aria-label="Send message">↑</button></div></div>
+          <div class="composer-tools"><div class="composer-left-tools"><div class="tools-menu-wrap"><button type="button" id="toolsMenuBtn" class="composer-tool-button" aria-expanded="false"><span>▦</span> Tools</button><div id="toolsMenu" class="tools-menu" hidden><button type="button" data-open-panel="analysis"><span>▥</span><span><b>Data studio</b><small>Analyse CSV and Excel files</small></span></button><button type="button" data-open-panel="files"><span>▤</span><span><b>My files</b><small>Save and manage workspace files</small></span></button><button type="button" data-open-panel="companion"><span>⌘</span><span><b>My computer</b><small>Review safe desktop controls</small></span></button><button type="button" data-open-panel="system"><span>⌁</span><span><b>Cloud monitor</b><small>Check Groq and server health</small></span></button></div></div><div class="composer-hint"><span>↵</span> Enter to send <span>·</span> Shift + Enter for new line</div></div><div class="composer-buttons"><button type="button" id="voiceBtn" class="composer-icon" title="Voice input" aria-label="Voice input">◖</button><button id="sendButton" class="send" type="submit" aria-label="Send message">↑</button></div></div>
         </form>
-        <div class="composer-foot"><span>Groq-powered · Your chat history stays in this browser</span><span>Actions always require your approval</span></div>
+        <div class="composer-foot"><span>Groq-powered · Answers and programs appear right here in chat</span><span>Computer actions require your approval</span></div>
       </div>
     </section>
 

@@ -20,6 +20,7 @@ function persistConversations() {
 }
 function activeConversation() { return conversations.find(item => item.id === activeConversationId) || null; }
 function createConversation() {
+  setPanel('chat');
   const id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const item = { id, title: 'New conversation', updatedAt: Date.now(), messages: [] };
   conversations.unshift(item); activeConversationId = id; persistConversations(); renderConversation(); $('message').focus();
@@ -69,7 +70,95 @@ $('loginForm').addEventListener('submit', async event => {
   } catch (error) { $('loginError').textContent = error.message; }
 });
 $('logoutBtn').onclick = signOut;
+$('railProfile').onclick = signOut;
+$('focusSearch').onclick = () => $('historySearch').focus();
+$('toggleSidebar').onclick = () => $('appShell').classList.toggle('sidebar-open');
+$('toolsMenuBtn').onclick = () => { const menu = $('toolsMenu'); const open = menu.hidden; menu.hidden = !open; $('toolsMenuBtn').setAttribute('aria-expanded', String(open)); };
+document.querySelectorAll('[data-open-panel]').forEach(button => button.addEventListener('click', () => { $('toolsMenu').hidden = true; $('toolsMenuBtn').setAttribute('aria-expanded', 'false'); setPanel(button.dataset.openPanel); }));
+document.addEventListener('click', event => { if (!event.target.closest('.tools-menu-wrap')) { const menu = $('toolsMenu'); if (menu) menu.hidden = true; const toggle = $('toolsMenuBtn'); if (toggle) toggle.setAttribute('aria-expanded', 'false'); } });
 if (authToken) api('/api/companion/devices').then(() => { showApp(); refreshDevices(); }).catch(() => signOut());
+
+function appendInlineMarkdown(parent, text) {
+  const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|~~[^~]+~~|\[([^\]]+)\]\((https?:\/\/[^)\s]+)\))/g;
+  let cursor = 0; let match;
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > cursor) parent.append(document.createTextNode(text.slice(cursor, match.index)));
+    const token = match[0]; let element;
+    if (token.startsWith('`')) { element = document.createElement('code'); element.textContent = token.slice(1, -1); }
+    else if (token.startsWith('**')) { element = document.createElement('strong'); element.textContent = token.slice(2, -2); }
+    else if (token.startsWith('~~')) { element = document.createElement('del'); element.textContent = token.slice(2, -2); }
+    else if (token.startsWith('*')) { element = document.createElement('em'); element.textContent = token.slice(1, -1); }
+    else { element = document.createElement('a'); element.textContent = match[2]; element.href = match[3]; element.target = '_blank'; element.rel = 'noopener noreferrer'; }
+    parent.append(element); cursor = pattern.lastIndex;
+  }
+  if (cursor < text.length) parent.append(document.createTextNode(text.slice(cursor)));
+}
+function codeFilename(language, info) {
+  const found = String(info || '').match(/(?:^|\s)filename=([^\s]+)/i);
+  const explicit = found?.[1] ? found[1].replace(/^['"]|['"]$/g, '') : '';
+  const base = explicit || ({ python: 'program.py', py: 'program.py', javascript: 'script.js', js: 'script.js', typescript: 'script.ts', ts: 'script.ts', html: 'index.html', css: 'styles.css', java: 'Main.java', c: 'main.c', cpp: 'main.cpp', sql: 'query.sql', json: 'data.json', bash: 'script.sh', sh: 'script.sh' }[String(language || '').toLowerCase()] || 'generated-code.txt');
+  return safeFileName(base.split(/[\\/]/).pop());
+}
+function renderCodeBlock(parent, language, info, source) {
+  const wrap = document.createElement('section'); wrap.className = 'code-block';
+  const toolbar = document.createElement('div'); toolbar.className = 'code-toolbar';
+  const label = document.createElement('span'); label.className = 'code-language'; label.textContent = language || 'code';
+  const actions = document.createElement('div'); actions.className = 'code-actions';
+  const copy = document.createElement('button'); copy.type = 'button'; copy.className = 'message-action'; copy.textContent = 'Copy code';
+  copy.onclick = async () => { try { await navigator.clipboard.writeText(source); showToast('Code copied.'); } catch { showToast('Clipboard access is unavailable in this browser.'); } };
+  const filename = codeFilename(language, info);
+  const download = document.createElement('button'); download.type = 'button'; download.className = 'message-action'; download.textContent = 'Download';
+  download.onclick = () => { downloadBlob(source, filename, 'text/plain;charset=utf-8'); showToast(`Downloaded ${filename}.`); };
+  const save = document.createElement('button'); save.type = 'button'; save.className = 'message-action'; save.textContent = 'Save to My Files';
+  save.onclick = async () => {
+    save.disabled = true; save.textContent = 'Saving…';
+    try {
+      await api('/api/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: filename, content: source }) });
+      showToast(`Saved ${filename} to My Files.`);
+      if (document.getElementById('fileList')) loadFiles();
+    } catch (error) { showToast(error.message.includes('already exists') ? `${filename} already exists. Change the filename in the code fence and try again.` : error.message); }
+    finally { save.disabled = false; save.textContent = 'Save to My Files'; }
+  };
+  actions.append(copy, download, save); toolbar.append(label, actions);
+  const pre = document.createElement('pre'); const code = document.createElement('code');
+  if (language) code.className = `language-${language.toLowerCase().replace(/[^a-z0-9_-]/g, '')}`;
+  code.textContent = source; pre.append(code); wrap.append(toolbar, pre); parent.append(wrap);
+}
+function renderAssistantMarkdown(container, markdown) {
+  container.replaceChildren();
+  const lines = String(markdown || '').replace(/\r\n/g, '\n').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (!line.trim()) { i++; continue; }
+    const fence = line.match(/^```([\w.+-]*)\s*(.*)$/);
+    if (fence) {
+      const language = fence[1] || 'text'; const info = fence[2] || ''; const codeLines = []; i++;
+      while (i < lines.length && !/^```\s*$/.test(lines[i])) { codeLines.push(lines[i]); i++; }
+      if (i < lines.length) i++;
+      renderCodeBlock(container, language, info, codeLines.join('\n')); continue;
+    }
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) { const h = document.createElement(`h${heading[1].length + 2}`); appendInlineMarkdown(h, heading[2]); container.append(h); i++; continue; }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const list = document.createElement('ul');
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { const li = document.createElement('li'); appendInlineMarkdown(li, lines[i].replace(/^\s*[-*]\s+/, '')); list.append(li); i++; }
+      container.append(list); continue;
+    }
+    if (/^\s*\d+[.)]\s+/.test(line)) {
+      const list = document.createElement('ol');
+      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) { const li = document.createElement('li'); appendInlineMarkdown(li, lines[i].replace(/^\s*\d+[.)]\s+/, '')); list.append(li); i++; }
+      container.append(list); continue;
+    }
+    if (line.startsWith('> ')) { const quote = document.createElement('blockquote'); appendInlineMarkdown(quote, line.slice(2)); container.append(quote); i++; continue; }
+    const paragraph = document.createElement('p');
+    while (i < lines.length && lines[i].trim() && !/^```/.test(lines[i]) && !/^#{1,3}\s/.test(lines[i]) && !/^\s*[-*]\s+/.test(lines[i]) && !/^\s*\d+[.)]\s+/.test(lines[i]) && !lines[i].startsWith('> ')) {
+      if (paragraph.childNodes.length) paragraph.append(document.createTextNode(' '));
+      appendInlineMarkdown(paragraph, lines[i]); i++;
+    }
+    container.append(paragraph);
+  }
+}
 
 function addMessage(role, message, metadata = {}) {
   const box = document.createElement('article'); box.className = `message ${role}`;
@@ -77,14 +166,15 @@ function addMessage(role, message, metadata = {}) {
   const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = role === 'user' ? 'YOU' : 'JARVIS';
   const time = document.createElement('time'); time.className = 'message-time'; time.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   metaRow.append(meta, time);
-  const body = document.createElement('div'); body.className = 'message-body'; body.textContent = message;
+  const body = document.createElement('div'); body.className = 'message-body';
+  if (role === 'assistant' && message !== 'Thinking…') renderAssistantMarkdown(body, message); else body.textContent = message;
   box.append(metaRow, body);
   if (role === 'assistant' && message !== 'Thinking…') addMessageActions(box, message);
   if (metadata.ai) addAiMeta(box, metadata.ai);
   $('messages').append(box); $('messages').scrollTop = $('messages').scrollHeight; return box;
 }
 function setMessageText(box, text) {
-  const body = box.querySelector('.message-body'); if (body) body.textContent = text;
+  const body = box.querySelector('.message-body'); if (body) renderAssistantMarkdown(body, text);
   const actions = box.querySelector('.message-actions'); if (actions) actions.remove();
   if (text !== 'Thinking…') addMessageActions(box, text);
 }
@@ -169,6 +259,7 @@ function renderTaskPlan(box, result) {
 }
 async function sendMessage(text) {
   if (!text.trim()) return;
+  $('appShell').classList.remove('sidebar-open');
   if (!activeConversation()) createConversation();
   const current = activeConversation(); const priorHistory = current.messages.slice(-16).map(item => ({ role: item.role, content: item.content })).filter(item => item.content);
   $('welcome').hidden = true; $('message').value = ''; autoResizeMessage();
@@ -186,7 +277,7 @@ async function sendMessage(text) {
     if (result.type === 'system_info') { const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); waiting.append(pre); }
     addAiMeta(waiting, result.ai || { provider: 'Groq' });
     saveMessage({ role: 'assistant', content, kind: result.type, steps: result.steps || [], ai: result.ai || { provider: 'Groq' }, createdAt: Date.now() });
-    if (result.ai?.model) { $('headerModel').textContent = result.ai.model; $('sidebarModel').textContent = result.ai.model; }
+    if (result.ai?.model) { $('headerModel').textContent = result.ai.model; $('sidebarModel').textContent = result.ai.model; $('welcomeModel').textContent = result.ai.model; }
   } catch (error) {
     setMessageText(waiting, error.message); saveMessage({ role: 'assistant', content: error.message, createdAt: Date.now() });
   } finally { $('sendButton')?.removeAttribute('disabled'); $('message').focus(); }
@@ -222,8 +313,8 @@ $('themeToggle').onclick = () => { const next = document.documentElement.dataset
 function setPanel(name) {
   document.querySelectorAll('.nav').forEach(button => button.classList.toggle('active', button.dataset.panel === name));
   document.querySelectorAll('.panel').forEach(panel => panel.classList.toggle('active', panel.id === `${name}Panel`));
-  const titles = { chat: 'How can I help?', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
-  $('pageTitle').textContent = titles[name] || 'JARVIS'; $('breadcrumb').textContent = `WORKSPACE / ${String(name).toUpperCase()}`;
+  const titles = { chat: 'JARVIS AI v4.0', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
+  $('pageTitle').textContent = titles[name] || 'JARVIS'; $('breadcrumb').textContent = name === 'chat' ? 'JARVIS AI / PERSONAL WORKSPACE' : `WORKSPACE / ${String(name).toUpperCase()}`; if (window.innerWidth <= 760) $('appShell').classList.remove('sidebar-open');
   if (name === 'files') loadFiles(); if (name === 'system') loadSystem(); if (name === 'companion') refreshDevices(); if (name === 'activity') loadAudit();
 }
 document.querySelectorAll('.nav').forEach(button => button.onclick = () => setPanel(button.dataset.panel));
@@ -233,7 +324,7 @@ async function loadHealth() {
     const data = await rawApi('/api/health');
     const configured = Boolean(data.ai_configured); $('providerLed').style.background = configured ? 'var(--green)' : 'var(--red)';
     $('providerStatus').textContent = configured ? 'Groq configured' : 'Groq not configured';
-    const model = data.groq_model || 'Add GROQ_API_KEY'; $('sidebarModel').textContent = model; $('headerModel').textContent = model;
+    const model = data.groq_model || 'Add GROQ_API_KEY'; $('sidebarModel').textContent = model; $('headerModel').textContent = model; $('welcomeModel').textContent = model;
     $('providerStatus').title = (data.ai_models || []).join(' · ');
     if (!data.auth_configured) $('loginError').textContent = 'Owner setup required: set JARVIS_ADMIN_PASSWORD and JARVIS_SECRET_KEY in Render Environment.';
   } catch { $('providerStatus').textContent = 'Provider status unavailable'; $('providerLed').style.background = 'var(--amber)'; }
