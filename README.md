@@ -53,6 +53,7 @@ Configure these environment variables in Render:
 | `JARVIS_SECRET_KEY` | Random secret, at least 32 characters |
 | `GEMINI_API_KEY` | Your Gemini API key |
 | `GEMINI_MODEL_NAME` | Model available to your Gemini account; default `gemini-3.8-flash` |
+| `GEMINI_FALLBACK_MODELS` | Optional. Comma-separated backup models used when the main model is overloaded; default `gemini-3.7-flash,gemini-3.6-flash,gemini-2.5-flash` |
 | `OPENWEATHER_API_KEY` | Optional; only needed for weather |
 
 Generate a secret locally in PowerShell:
@@ -119,7 +120,7 @@ Open `http://127.0.0.1:8000`. Pairing for a local test can use that URL and the 
 - Window management currently targets Windows desktop windows.
 - The companion terminal must remain open; there is no hidden background service.
 - Pairing registry and audit history are in-memory/persistent only according to the configured workspace disk. Free Render filesystems can lose them.
-- Gemini planner failures are written to Render application logs with the model name and sanitized provider error (the API key is redacted). The default model is `gemini-3.8-flash`; set `GEMINI_MODEL_NAME` in Render if your account uses a different available model.
+- Gemini errors are written to Render application logs with the model name and sanitized provider error (the API key is redacted). Temporary errors (503 "high demand", 500, 504, timeouts) are retried once and then JARVIS automatically tries the backup models in `GEMINI_FALLBACK_MODELS`. A bad API key or an unknown model name fails immediately with a specific message in the chat. `/api/health` shows the model order in `ai_models`.
 
 This package has been syntax-checked and locally API-tested. It has not been deployed to your Render account or validated on your particular Windows PC. Test it with non-sensitive sample data first.
 

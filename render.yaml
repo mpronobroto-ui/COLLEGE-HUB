@@ -17,5 +17,7 @@ services:
         sync: false
       - key: GEMINI_MODEL_NAME
         value: gemini-3.8-flash
+      - key: GEMINI_FALLBACK_MODELS
+        value: gemini-3.7-flash,gemini-3.6-flash,gemini-2.5-flash
       - key: OPENWEATHER_API_KEY
         sync: false

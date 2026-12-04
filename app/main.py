@@ -47,6 +47,17 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 logger = logging.getLogger("jarvis.ai")
 
+# --- Gemini reliability settings -------------------------------------------------
+# Google's API sometimes answers "503 UNAVAILABLE - high demand" for a single model.
+# JARVIS retries briefly, then falls back to other models so chat keeps working.
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_FALLBACKS = "gemini-3.7-flash,gemini-3.6-flash,gemini-2.5-flash"
+GEMINI_REQUEST_TIMEOUT_MS = 25_000       # per request
+GEMINI_TOTAL_BUDGET_SECONDS = 55         # give up after this long overall
+GEMINI_RETRIES_PER_MODEL = 2             # tries on the same model for temporary errors
+GEMINI_RETRY_DELAY_SECONDS = 1.5
+GEMINI_TEMPORARY_CODES = {408, 500, 502, 503, 504}
+
 app = FastAPI(title="JARVIS AI", version="3.0.1")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
@@ -213,7 +224,93 @@ def get_ai_client():
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key or genai is None:
         return None
-    return genai.Client(api_key=key)
+    try:
+        from google.genai import types as genai_types
+        return genai.Client(api_key=key, http_options=genai_types.HttpOptions(timeout=GEMINI_REQUEST_TIMEOUT_MS))
+    except Exception:  # Older SDK without HttpOptions: still works, just without a custom timeout.
+        return genai.Client(api_key=key)
+
+
+def gemini_model_chain() -> list[str]:
+    """Primary model first, then backups (comma-separated GEMINI_FALLBACK_MODELS), no duplicates."""
+    primary = os.getenv("GEMINI_MODEL_NAME", "").strip() or DEFAULT_GEMINI_MODEL
+    raw_fallbacks = os.getenv("GEMINI_FALLBACK_MODELS")
+    if raw_fallbacks is None:
+        raw_fallbacks = DEFAULT_GEMINI_FALLBACKS
+    chain: list[str] = []
+    for name in [primary, *raw_fallbacks.split(",")]:
+        name = name.strip()
+        if name and name not in chain:
+            chain.append(name)
+    return chain
+
+
+def gemini_error_status(exc: Exception) -> int | None:
+    """HTTP status code carried by a google-genai APIError (None for network/timeout errors)."""
+    for attr in ("code", "status_code"):
+        value = getattr(exc, attr, None)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def is_gemini_key_problem(exc: Exception) -> bool:
+    status = gemini_error_status(exc)
+    text = str(exc).lower()
+    return status in {401, 403} or "api key not valid" in text or "api_key_invalid" in text or "permission_denied" in text
+
+
+def generate_with_fallback(client, contents, config=None):
+    """Call Gemini with short retries for temporary errors, then try backup models.
+
+    Raises the last Gemini exception if every model fails. Bad API keys fail immediately,
+    because retrying or switching models cannot fix them.
+    """
+    deadline = time.monotonic() + GEMINI_TOTAL_BUDGET_SECONDS
+    last_exc: Exception | None = None
+    for model in gemini_model_chain():
+        for attempt in range(1, GEMINI_RETRIES_PER_MODEL + 1):
+            if time.monotonic() > deadline and last_exc is not None:
+                raise last_exc
+            try:
+                kwargs: dict[str, Any] = {"model": model, "contents": contents}
+                if config is not None:
+                    kwargs["config"] = config
+                response = client.models.generate_content(**kwargs)
+                if last_exc is not None:
+                    logger.warning("Gemini answered using model=%s after earlier failures", model)
+                return response
+            except Exception as exc:
+                last_exc = exc
+                if is_gemini_key_problem(exc):
+                    raise
+                status = gemini_error_status(exc)
+                temporary = status is None or status in GEMINI_TEMPORARY_CODES
+                safe_text = str(exc).replace(os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]")[:300]
+                logger.warning(
+                    "Gemini call failed (model=%s, attempt=%d/%d, status=%s): %s",
+                    model, attempt, GEMINI_RETRIES_PER_MODEL, status, safe_text,
+                )
+                if temporary and attempt < GEMINI_RETRIES_PER_MODEL:
+                    time.sleep(GEMINI_RETRY_DELAY_SECONDS * attempt)
+                    continue
+                break  # rate limit, unknown model, or retries used up -> next model
+    assert last_exc is not None
+    raise last_exc
+
+
+def gemini_failure_message(exc: Exception) -> str:
+    """Plain-language explanation for the chat window (never includes the key)."""
+    status = gemini_error_status(exc)
+    if is_gemini_key_problem(exc):
+        return ("Gemini rejected the API key. Create a fresh key in Google AI Studio, paste it into "
+                "GEMINI_API_KEY in Render > Environment (no spaces or quotes), then redeploy.")
+    if status == 404:
+        return "Gemini could not find that model name. Check GEMINI_MODEL_NAME in Render > Environment."
+    if status == 429:
+        return "Gemini's rate limit or free quota was reached. Wait a minute and try again."
+    return ("Gemini is overloaded on Google's side right now (temporary). JARVIS already retried and tried "
+            "backup models. Please send your message again in a minute.")
 
 
 def validate_http_url(value: str) -> str:
@@ -329,12 +426,16 @@ def parse_ai_plan(message: str) -> dict[str, Any]:
         return {"kind": "chat", "message": "Gemini is not configured. Add GEMINI_API_KEY in Render Environment to enable AI planning and chat."}
     instruction = """You are JARVIS, a browser-based AI assistant with a local companion. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). If the request is a normal question, use kind='chat', answer in message, and steps=[]. If the user asks for computer tasks, use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never propose shell commands, scripts, arbitrary file access, deleting data, sending messages, purchases, account changes, payments, security setting changes, or actions outside this list. Never claim tasks have happened. Each step is presented for user approval separately in the browser and must receive a second approval in the companion terminal. For multi-step tasks, order the steps logically. If the user asks for unsupported or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask the user or explain what information is needed. For text entry, only propose type_text when the requested exact text is clear."""
     try:
-        response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL_NAME", "gemini-3.8-flash"),
-            contents=message,
-            config={"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 1800},
+        response = generate_with_fallback(
+            client,
+            message,
+            {"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 1800},
         )
-        raw = json.loads(response.text or "{}")
+        try:
+            raw = json.loads(response.text or "{}")
+        except json.JSONDecodeError:
+            # The model answered but not as clean JSON (for example a truncated reply): show it as chat text.
+            return {"kind": "chat", "message": str(response.text or "JARVIS could not prepare a response.")[:4000]}
         kind = raw.get("kind")
         answer = str(raw.get("message", "JARVIS could not prepare a response."))[:4000]
         if kind != "plan":
@@ -349,32 +450,26 @@ def parse_ai_plan(message: str) -> dict[str, Any]:
             action, params = normalize_action(str(item.get("action", "")), item.get("params", {}) if isinstance(item.get("params"), dict) else {})
             steps.append({"action": action, "params": params})
         return {"kind": "plan", "message": answer, "steps": steps}
-    except HTTPException:
+    except (HTTPException, ValueError, TypeError, KeyError):
         return {"kind": "chat", "message": "I couldn't create a safe action plan from that request. Try making the task more specific, or use the approved controls in My computer."}
     except Exception as exc:
         # Log the actionable provider error without exposing the configured API key.
         error_text = str(exc).replace(os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]")
         error_text = error_text[:1200]
-        model_name = os.getenv("GEMINI_MODEL_NAME", "gemini-3.8-flash")
+        model_names = ", ".join(gemini_model_chain())
         logger.error(
-            "Gemini planner request failed (model=%s, exception=%s): %s",
-            model_name,
+            "Gemini planner request failed after retries (models=%s, exception=%s, status=%s): %s",
+            model_names,
             type(exc).__name__,
+            gemini_error_status(exc),
             error_text,
         )
         audit_event(
             "ai_planning_error",
             status="error",
-            detail=f"Gemini planner failed: {type(exc).__name__} (model={model_name})",
+            detail=f"Gemini planner failed: {type(exc).__name__} status={gemini_error_status(exc)} (models={model_names})",
         )
-        return {
-            "kind": "chat",
-            "message": (
-                "JARVIS couldn't get a response from Gemini. "
-                "Check Render Logs for the detailed Gemini error, then verify GEMINI_API_KEY "
-                "and GEMINI_MODEL_NAME."
-            ),
-        }
+        return {"kind": "chat", "message": gemini_failure_message(exc)}
 
 
 @app.middleware("http")
@@ -397,7 +492,7 @@ async def home():
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "ai_configured": bool(os.getenv("GEMINI_API_KEY")), "auth_configured": auth_is_configured(),
+    return {"ok": True, "ai_configured": bool(os.getenv("GEMINI_API_KEY")), "ai_models": gemini_model_chain(), "auth_configured": auth_is_configured(),
             "hosting": "render" if IS_RENDER else "local", "workspace_persistent": bool(os.getenv("JARVIS_PERSISTENT_DIR"))}
 
 
@@ -619,12 +714,13 @@ async def analyze_file(
                              "duplicate_rows": result["duplicate_rows"], "deterministic_insights": result["insights"]}
                 try:
                     ai_response = await asyncio.to_thread(
-                        client.models.generate_content,
-                        model=os.getenv("GEMINI_MODEL_NAME", "gemini-3.8-flash"),
-                        contents="Explain the main patterns and data-quality considerations in this aggregate dataset summary. Do not invent causes or claim correlation unless supported. Give 3-5 concise, practical insights. Summary:\n" + json.dumps(aggregate, default=str),
+                        generate_with_fallback,
+                        client,
+                        "Explain the main patterns and data-quality considerations in this aggregate dataset summary. Do not invent causes or claim correlation unless supported. Give 3-5 concise, practical insights. Summary:\n" + json.dumps(aggregate, default=str),
                     )
                     result["ai_insights"] = str(ai_response.text or "No AI summary returned.")[:4000]
-                except Exception:
+                except Exception as exc:
+                    logger.error("Gemini spreadsheet summary failed (status=%s): %s", gemini_error_status(exc), str(exc)[:300])
                     result["ai_insights"] = "Gemini could not generate a summary right now. The statistical report is still available."
         audit_event("spreadsheet_analyzed", status="success", detail=f"{result['filename']} · {result['rows']} rows · {result['columns']} columns")
         return result
