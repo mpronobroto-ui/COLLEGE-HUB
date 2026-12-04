@@ -3,7 +3,43 @@ let authToken = sessionStorage.getItem('jarvis_token') || '';
 let selectedDeviceId = '';
 let latestAnalysis = null;
 let availableWindows = [];
+let conversations = readConversations();
+let activeConversationId = conversations[0]?.id || null;
+let toastTimer = null;
 
+function readConversations() {
+  try {
+    const items = JSON.parse(localStorage.getItem('jarvis_conversations') || '[]');
+    return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string' && Array.isArray(item.messages)).slice(0, 12) : [];
+  } catch { return []; }
+}
+function persistConversations() {
+  conversations = conversations.slice(0, 12);
+  try { localStorage.setItem('jarvis_conversations', JSON.stringify(conversations)); } catch { showToast('Browser storage is full. Export an older conversation.'); }
+  renderHistoryList();
+}
+function activeConversation() { return conversations.find(item => item.id === activeConversationId) || null; }
+function createConversation() {
+  const id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const item = { id, title: 'New conversation', updatedAt: Date.now(), messages: [] };
+  conversations.unshift(item); activeConversationId = id; persistConversations(); renderConversation(); $('message').focus();
+}
+function renderHistoryList() {
+  const list = $('historyList'); if (!list) return;
+  const query = ($('historySearch')?.value || '').trim().toLowerCase();
+  const visible = conversations.filter(item => !query || item.title.toLowerCase().includes(query) || item.messages.some(message => (message.content || '').toLowerCase().includes(query)));
+  list.replaceChildren(); $('historyCount').textContent = String(conversations.length);
+  if (!visible.length) { const empty = document.createElement('div'); empty.className = 'history-empty'; empty.textContent = conversations.length ? 'No matching conversations.' : 'Your conversations will appear here.'; list.append(empty); return; }
+  visible.slice(0, 14).forEach(item => {
+    const button = document.createElement('button'); button.className = `history-item${item.id === activeConversationId ? ' active' : ''}`; button.textContent = item.title || 'Untitled conversation'; button.title = item.title;
+    button.onclick = () => { activeConversationId = item.id; renderHistoryList(); renderConversation(); setPanel('chat'); };
+    list.append(button);
+  });
+}
+function showToast(message) {
+  const toast = $('toast'); if (!toast) return;
+  toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+}
 async function rawApi(path, options = {}) {
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
@@ -19,10 +55,14 @@ async function api(path, options = {}) {
   if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`);
   return data;
 }
-function showApp() { $('loginScreen').hidden = true; $('appShell').hidden = false; $('connection').textContent = 'Private session'; }
+function showApp() {
+  $('loginScreen').hidden = true; $('appShell').hidden = false; $('connection').textContent = 'Private session';
+  if (!activeConversationId || !activeConversation()) createConversation(); else renderConversation();
+  renderHistoryList(); loadHealth();
+}
 function signOut() { authToken = ''; sessionStorage.removeItem('jarvis_token'); $('appShell').hidden = true; $('loginScreen').hidden = false; $('loginPassword').value = ''; }
 $('loginForm').addEventListener('submit', async event => {
-  event.preventDefault(); $('loginError').textContent = 'Signing in…';
+  event.preventDefault(); $('loginError').textContent = 'Verifying secure session…';
   try {
     const data = await rawApi('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('loginPassword').value }) });
     authToken = data.access_token; sessionStorage.setItem('jarvis_token', authToken); $('loginError').textContent = ''; showApp(); await refreshDevices();
@@ -31,13 +71,58 @@ $('loginForm').addEventListener('submit', async event => {
 $('logoutBtn').onclick = signOut;
 if (authToken) api('/api/companion/devices').then(() => { showApp(); refreshDevices(); }).catch(() => signOut());
 
-function addMessage(role, message) {
-  const box = document.createElement('div'); box.className = `message ${role}`;
+function addMessage(role, message, metadata = {}) {
+  const box = document.createElement('article'); box.className = `message ${role}`;
+  const metaRow = document.createElement('div'); metaRow.className = 'meta-row';
   const meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = role === 'user' ? 'YOU' : 'JARVIS';
+  const time = document.createElement('time'); time.className = 'message-time'; time.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  metaRow.append(meta, time);
   const body = document.createElement('div'); body.className = 'message-body'; body.textContent = message;
-  box.append(meta, body); $('messages').append(box); $('messages').scrollTop = $('messages').scrollHeight; return box;
+  box.append(metaRow, body);
+  if (role === 'assistant' && message !== 'Thinking…') addMessageActions(box, message);
+  if (metadata.ai) addAiMeta(box, metadata.ai);
+  $('messages').append(box); $('messages').scrollTop = $('messages').scrollHeight; return box;
 }
-function setMessageText(box, text) { const body = box.querySelector('.message-body'); if (body) body.textContent = text; }
+function setMessageText(box, text) {
+  const body = box.querySelector('.message-body'); if (body) body.textContent = text;
+  const actions = box.querySelector('.message-actions'); if (actions) actions.remove();
+  if (text !== 'Thinking…') addMessageActions(box, text);
+}
+function addMessageActions(box, text) {
+  const actions = document.createElement('div'); actions.className = 'message-actions';
+  const copy = document.createElement('button'); copy.className = 'message-action'; copy.textContent = 'Copy'; copy.onclick = async () => { try { await navigator.clipboard.writeText(text); showToast('Message copied.'); } catch { showToast('Clipboard access is unavailable in this browser.'); } };
+  actions.append(copy);
+  if ('speechSynthesis' in window) { const speak = document.createElement('button'); speak.className = 'message-action'; speak.textContent = 'Read aloud'; speak.onclick = () => { speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); utterance.lang = 'en-IN'; speechSynthesis.speak(utterance); }; actions.append(speak); }
+  box.append(actions);
+}
+function addAiMeta(box, ai) {
+  if (!ai) return;
+  const old = box.querySelector('.ai-meta'); if (old) old.remove();
+  const meta = document.createElement('div'); meta.className = 'ai-meta';
+  const bits = ['Groq']; if (ai.model) bits.push(ai.model); if (Number.isFinite(ai.latency_ms)) bits.push(`${ai.latency_ms.toLocaleString()} ms`);
+  meta.textContent = bits.join(' · '); box.append(meta);
+}
+function renderStoredMessage(message) {
+  const box = addMessage(message.role, message.content || '', { ai: message.ai });
+  if (message.role === 'assistant' && message.kind === 'task_plan') {
+    const note = document.createElement('div'); note.className = 'reference-note';
+    note.textContent = 'Saved plan for reference only. Send this request again to generate a fresh plan and approval flow.'; box.append(note);
+  }
+  return box;
+}
+function renderConversation() {
+  const current = activeConversation(); $('messages').replaceChildren();
+  const hasMessages = Boolean(current?.messages?.length); $('welcome').hidden = hasMessages;
+  if (current) current.messages.forEach(renderStoredMessage);
+  $('messages').scrollTop = $('messages').scrollHeight;
+}
+function saveMessage(message) {
+  const current = activeConversation(); if (!current) return;
+  current.messages.push(message); current.updatedAt = Date.now();
+  if (message.role === 'user' && current.title === 'New conversation') current.title = message.content.slice(0, 38) + (message.content.length > 38 ? '…' : '');
+  if (current.messages.length > 24) current.messages = current.messages.slice(-24);
+  conversations.sort((a, b) => b.updatedAt - a.updatedAt); persistConversations();
+}
 function actionLabel(action, params = {}) {
   const names = { open_app: `Open ${params.app}`, open_url: `Open ${params.url}`, system_info: 'Read PC system information',
     type_text: `Type text in Notepad (${(params.text || '').length} characters)`, press_key: `Press ${params.key}`,
@@ -46,92 +131,113 @@ function actionLabel(action, params = {}) {
   return names[action] || 'Approved computer action';
 }
 function renderActionResult(parent, result) {
-  const block = document.createElement('div'); block.className = 'action-result';
-  block.textContent = `${result.ok ? 'Completed: ' : 'Not completed: '}${result.message || 'No result returned.'}`; parent.append(block);
+  const block = document.createElement('div'); block.className = 'action-result'; block.textContent = `${result.ok ? 'Completed: ' : 'Not completed: '}${result.message || 'No result returned.'}`; parent.append(block);
   if (result.data && Array.isArray(result.data.windows)) {
-    availableWindows = result.data.windows;
-    $('windowSelect').replaceChildren();
+    availableWindows = result.data.windows; $('windowSelect').replaceChildren();
     const empty = document.createElement('option'); empty.value = ''; empty.textContent = availableWindows.length ? 'Choose a visible window' : 'No titled windows found'; $('windowSelect').append(empty);
     availableWindows.forEach(title => { const option = document.createElement('option'); option.value = title; option.textContent = title; $('windowSelect').append(option); });
   }
-  if (result.data && Object.keys(result.data).length) {
-    const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); parent.append(pre);
-  }
+  if (result.data && Object.keys(result.data).length) { const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); parent.append(pre); }
   return block;
 }
 function showActionSuggestion(box, result) {
   const btn = document.createElement('button'); btn.className = 'primary inline-action'; btn.textContent = 'Review and request on my computer';
-  btn.onclick = async () => {
-    btn.disabled = true; btn.textContent = 'Waiting for your computer…';
-    try { const data = await requestCompanionAction(result.action, result.params || {}); renderActionResult(box, data); }
-    catch (error) { const note = document.createElement('div'); note.className = 'action-result'; note.textContent = error.message; box.append(note); }
-    finally { btn.disabled = false; btn.textContent = 'Review and request on my computer'; }
-  };
+  btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Waiting for your computer…'; try { renderActionResult(box, await requestCompanionAction(result.action, result.params || {})); } catch (error) { const note = document.createElement('div'); note.className = 'action-result'; note.textContent = error.message; box.append(note); } finally { btn.disabled = false; btn.textContent = 'Review and request on my computer'; } };
   box.append(btn);
 }
 function renderTaskPlan(box, result) {
   const intro = document.createElement('p'); intro.className = 'plan-intro'; intro.textContent = `${result.message} Each step must be approved separately, in order.`; box.append(intro);
   const list = document.createElement('div'); list.className = 'plan-list';
-  let previousCompleted = true;
   result.steps.forEach((step, index) => {
     const card = document.createElement('div'); card.className = 'plan-step';
     const number = document.createElement('span'); number.className = 'step-number'; number.textContent = String(index + 1);
     const details = document.createElement('div'); details.className = 'step-details';
     const label = document.createElement('b'); label.textContent = actionLabel(step.action, step.params);
-    const state = document.createElement('small'); state.textContent = index === 0 ? 'Ready for your approval' : 'Waiting for previous step';
-    details.append(label, state);
+    const state = document.createElement('small'); state.textContent = index === 0 ? 'Ready for your approval' : 'Waiting for previous step'; details.append(label, state);
     const button = document.createElement('button'); button.className = 'secondary step-button'; button.textContent = 'Review step'; button.disabled = index !== 0;
     button.onclick = async () => {
       button.disabled = true; button.textContent = 'Waiting…'; state.textContent = 'Waiting for browser and local approval';
       try {
-        const outcome = await requestCompanionAction(step.action, step.params || {});
-        state.textContent = outcome.ok ? 'Completed' : 'Declined or failed';
-        state.className = outcome.ok ? 'step-success' : 'step-failed';
-        renderActionResult(card, outcome);
-        if (outcome.ok) {
-          const next = list.children[index + 1];
-          if (next) { const nextButton = next.querySelector('button'); const nextState = next.querySelector('.step-details small'); nextButton.disabled = false; nextState.textContent = 'Ready for your approval'; }
-        } else { state.textContent += ' · Later steps remain locked'; }
-        button.textContent = outcome.ok ? 'Completed' : 'Finished';
-      } catch (error) {
-        state.textContent = error.message; state.className = 'step-failed'; button.disabled = false; button.textContent = 'Try again';
-      }
+        const outcome = await requestCompanionAction(step.action, step.params || {}); state.textContent = outcome.ok ? 'Completed' : 'Declined or failed'; state.className = outcome.ok ? 'step-success' : 'step-failed'; renderActionResult(card, outcome);
+        if (outcome.ok) { const next = list.children[index + 1]; if (next) { next.querySelector('button').disabled = false; next.querySelector('.step-details small').textContent = 'Ready for your approval'; } }
+        else state.textContent += ' · Later steps remain locked'; button.textContent = outcome.ok ? 'Completed' : 'Finished';
+      } catch (error) { state.textContent = error.message; state.className = 'step-failed'; button.disabled = false; button.textContent = 'Try again'; }
     };
     card.append(number, details, button); list.append(card);
   });
   box.append(list);
 }
-$('chatForm').addEventListener('submit', async event => {
-  event.preventDefault(); const text = $('message').value.trim(); if (!text) return;
-  $('message').value = ''; $('welcome').hidden = true; addMessage('user', text); const waiting = addMessage('assistant', 'Thinking…');
+async function sendMessage(text) {
+  if (!text.trim()) return;
+  if (!activeConversation()) createConversation();
+  const current = activeConversation(); const priorHistory = current.messages.slice(-16).map(item => ({ role: item.role, content: item.content })).filter(item => item.content);
+  $('welcome').hidden = true; $('message').value = ''; autoResizeMessage();
+  saveMessage({ role: 'user', content: text, createdAt: Date.now() });
+  addMessage('user', text);
+  const waiting = addMessage('assistant', 'Thinking…');
+  const indicator = document.createElement('span'); indicator.className = 'typing-dots'; indicator.innerHTML = '<i></i><i></i><i></i>'; waiting.querySelector('.message-body').replaceChildren(indicator);
+  $('sendButton')?.setAttribute('disabled', 'disabled');
   try {
-    const result = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text }) });
-    setMessageText(waiting, result.message || 'Done.');
+    const result = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, history: priorHistory }) });
+    const content = result.message || 'Done.'; setMessageText(waiting, content);
     if (result.type === 'action_suggestion') showActionSuggestion(waiting, result);
     if (result.type === 'task_plan') renderTaskPlan(waiting, result);
-    if (result.type === 'search' || result.type === 'open_url') {
-      const link = document.createElement('a'); link.href = result.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open link'; link.className = 'inline-link'; waiting.append(link);
-    }
+    if (result.type === 'search' || result.type === 'open_url') { const link = document.createElement('a'); link.href = result.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open link'; link.className = 'inline-link'; waiting.append(link); }
     if (result.type === 'system_info') { const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); waiting.append(pre); }
-  } catch (error) { setMessageText(waiting, error.message); }
-});
-document.querySelectorAll('[data-prompt]').forEach(button => button.onclick = () => { $('message').value = button.dataset.prompt; $('chatForm').requestSubmit(); });
-$('newChat').onclick = () => { $('messages').replaceChildren(); $('welcome').hidden = false; $('message').focus(); };
+    addAiMeta(waiting, result.ai || { provider: 'Groq' });
+    saveMessage({ role: 'assistant', content, kind: result.type, steps: result.steps || [], ai: result.ai || { provider: 'Groq' }, createdAt: Date.now() });
+    if (result.ai?.model) { $('headerModel').textContent = result.ai.model; $('sidebarModel').textContent = result.ai.model; }
+  } catch (error) {
+    setMessageText(waiting, error.message); saveMessage({ role: 'assistant', content: error.message, createdAt: Date.now() });
+  } finally { $('sendButton')?.removeAttribute('disabled'); $('message').focus(); }
+}
+$('chatForm').addEventListener('submit', event => { event.preventDefault(); sendMessage($('message').value.trim()); });
+document.querySelectorAll('[data-prompt]').forEach(button => button.onclick = () => sendMessage(button.dataset.prompt));
+$('newChat').onclick = createConversation;
+$('clearChatBtn').onclick = () => { const current = activeConversation(); if (!current?.messages.length) return; if (!confirm('Clear the messages in this conversation? This only removes the local browser copy.')) return; current.messages = []; current.title = 'New conversation'; current.updatedAt = Date.now(); persistConversations(); renderConversation(); };
+$('historySearch').addEventListener('input', renderHistoryList);
+$('exportChat').onclick = () => {
+  const current = activeConversation(); if (!current?.messages.length) { showToast('There are no messages to export.'); return; }
+  const markdown = `# ${current.title}\n\n${current.messages.map(item => `**${item.role === 'user' ? 'You' : 'JARVIS'}**\n\n${item.content}`).join('\n\n---\n\n')}\n`;
+  downloadBlob(markdown, `${safeFileName(current.title)}.md`, 'text/markdown'); showToast('Conversation exported.');
+};
+function downloadBlob(content, filename, type) { const blob = new Blob([content], { type }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+function safeFileName(value) { return String(value || 'jarvis').replace(/[^a-z0-9._-]+/gi, '-').slice(0, 60) || 'jarvis'; }
+function autoResizeMessage() { const input = $('message'); input.style.height = 'auto'; input.style.height = `${Math.min(input.scrollHeight, 150)}px`; }
+$('message').addEventListener('input', autoResizeMessage);
+$('message').addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); $('chatForm').requestSubmit(); } });
 $('voiceBtn').onclick = () => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) { addMessage('assistant', 'Voice input is not supported here. Try Chrome or Edge.'); return; }
-  const rec = new Recognition(); rec.lang = 'en-IN'; rec.onresult = event => $('message').value = event.results[0][0].transcript; rec.start();
+  if (!Recognition) { showToast('Voice input is not supported here. Try Chrome or Edge.'); return; }
+  const rec = new Recognition(); rec.lang = 'en-IN'; rec.interimResults = true; rec.onresult = event => { $('message').value = Array.from(event.results).map(item => item[0].transcript).join(''); autoResizeMessage(); };
+  rec.onerror = event => showToast(`Voice input: ${event.error}`); rec.start(); showToast('Listening… speak now.');
 };
+document.addEventListener('keydown', event => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); $('message').focus(); }
+  if (event.key === 'Escape' && document.activeElement === $('message')) $('message').blur();
+});
+const savedTheme = localStorage.getItem('jarvis_theme') || 'dark'; document.documentElement.dataset.theme = savedTheme;
+$('themeToggle').onclick = () => { const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'; document.documentElement.dataset.theme = next; localStorage.setItem('jarvis_theme', next); };
 
 function setPanel(name) {
   document.querySelectorAll('.nav').forEach(button => button.classList.toggle('active', button.dataset.panel === name));
   document.querySelectorAll('.panel').forEach(panel => panel.classList.toggle('active', panel.id === `${name}Panel`));
-  const titles = { chat: 'How can I help?', companion: 'Your computer', analysis: 'Data analysis studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity and security' };
-  $('pageTitle').textContent = titles[name] || 'JARVIS';
+  const titles = { chat: 'How can I help?', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
+  $('pageTitle').textContent = titles[name] || 'JARVIS'; $('breadcrumb').textContent = `WORKSPACE / ${String(name).toUpperCase()}`;
   if (name === 'files') loadFiles(); if (name === 'system') loadSystem(); if (name === 'companion') refreshDevices(); if (name === 'activity') loadAudit();
 }
 document.querySelectorAll('.nav').forEach(button => button.onclick = () => setPanel(button.dataset.panel));
 
+async function loadHealth() {
+  try {
+    const data = await rawApi('/api/health');
+    const configured = Boolean(data.ai_configured); $('providerLed').style.background = configured ? 'var(--green)' : 'var(--red)';
+    $('providerStatus').textContent = configured ? 'Groq configured' : 'Groq not configured';
+    const model = data.groq_model || 'Add GROQ_API_KEY'; $('sidebarModel').textContent = model; $('headerModel').textContent = model;
+    $('providerStatus').title = (data.ai_models || []).join(' · ');
+    if (!data.auth_configured) $('loginError').textContent = 'Owner setup required: set JARVIS_ADMIN_PASSWORD and JARVIS_SECRET_KEY in Render Environment.';
+  } catch { $('providerStatus').textContent = 'Provider status unavailable'; $('providerLed').style.background = 'var(--amber)'; }
+}
 async function refreshDevices() {
   if (!authToken) return; const list = $('deviceList');
   try {
@@ -153,7 +259,7 @@ $('deviceSelect').onchange = () => { selectedDeviceId = $('deviceSelect').value;
 $('refreshDevices').onclick = refreshDevices;
 $('startPairing').onclick = async () => {
   const button = $('startPairing'); button.disabled = true;
-  try { const data = await api('/api/companion/pair/start', { method: 'POST' }); $('pairCode').replaceChildren(); $('pairCode').append(document.createTextNode(data.pair_code)); const note = document.createElement('span'); note.className = 'small-note'; note.textContent = 'Valid for 5 minutes · one use'; $('pairCode').append(note); }
+  try { const data = await api('/api/companion/pair/start', { method: 'POST' }); $('pairCode').replaceChildren(document.createTextNode(data.pair_code)); const note = document.createElement('span'); note.className = 'small-note'; note.textContent = 'Valid for 5 minutes · one use'; $('pairCode').append(note); }
   catch (error) { $('companionResult').textContent = error.message; }
   finally { button.disabled = false; }
 };
@@ -169,18 +275,11 @@ async function requestCompanionAction(action, params = {}) {
   $('companionResult').textContent = 'Waiting for local approval on your computer…';
   const result = await api('/api/companion/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: selectedDeviceId, action, params }) });
   $('companionResult').textContent = `${result.ok ? 'Completed: ' : 'Not completed: '}${result.message}`;
-  if (result.data && Array.isArray(result.data.windows)) {
-    availableWindows = result.data.windows; $('windowSelect').replaceChildren();
-    const empty = document.createElement('option'); empty.value = ''; empty.textContent = availableWindows.length ? 'Choose a visible window' : 'No titled windows found'; $('windowSelect').append(empty);
-    availableWindows.forEach(title => { const option = document.createElement('option'); option.value = title; option.textContent = title; $('windowSelect').append(option); });
-  }
+  if (result.data && Array.isArray(result.data.windows)) { availableWindows = result.data.windows; $('windowSelect').replaceChildren(); const empty = document.createElement('option'); empty.value = ''; empty.textContent = availableWindows.length ? 'Choose a visible window' : 'No titled windows found'; $('windowSelect').append(empty); availableWindows.forEach(title => { const option = document.createElement('option'); option.value = title; option.textContent = title; $('windowSelect').append(option); }); }
   if (result.data && Object.keys(result.data).length) $('companionResult').textContent += `\n${JSON.stringify(result.data, null, 2)}`;
   return result;
 }
-document.querySelectorAll('.action-card').forEach(button => button.onclick = async () => {
-  const action = button.dataset.action; const params = button.dataset.app ? { app: button.dataset.app } : {};
-  try { await requestCompanionAction(action, params); } catch (error) { $('companionResult').textContent = error.message; }
-});
+document.querySelectorAll('.action-card').forEach(button => button.onclick = async () => { const action = button.dataset.action; const params = button.dataset.app ? { app: button.dataset.app } : {}; try { await requestCompanionAction(action, params); } catch (error) { $('companionResult').textContent = error.message; } });
 $('openComputerUrl').onclick = async () => { try { const url = $('computerUrl').value.trim(); if (!url) throw new Error('Enter a website address first.'); await requestCompanionAction('open_url', { url }); } catch (error) { $('companionResult').textContent = error.message; } };
 $('typeTextBtn').onclick = async () => { try { const text = $('typeText').value; if (!text) throw new Error('Enter text to type first.'); await requestCompanionAction('type_text', { text, target_app: 'notepad' }); } catch (error) { $('companionResult').textContent = error.message; } };
 $('pressKeyBtn').onclick = async () => { try { await requestCompanionAction('press_key', { key: $('safeKey').value, target_app: $('keyTargetApp').value }); } catch (error) { $('companionResult').textContent = error.message; } };
@@ -194,74 +293,54 @@ function addMetric(parent, label, value) { const card = document.createElement('
 function renderChart(chart) {
   const card = document.createElement('div'); card.className = 'chart-card'; const title = document.createElement('h3'); title.textContent = chart.title; card.append(title);
   const max = Math.max(1, ...chart.values); const bars = document.createElement('div'); bars.className = 'bar-chart';
-  chart.values.forEach((value, index) => {
-    const row = document.createElement('div'); row.className = 'bar-row'; const label = document.createElement('span'); label.className = 'bar-label'; label.textContent = chart.labels[index];
-    const track = document.createElement('div'); track.className = 'bar-track'; const bar = document.createElement('div'); bar.className = 'bar-fill'; bar.style.width = `${Math.max(2, value / max * 100)}%`; track.append(bar);
-    const amount = document.createElement('b'); amount.textContent = String(value); row.append(label, track, amount); bars.append(row);
-  });
+  chart.values.forEach((value, index) => { const row = document.createElement('div'); row.className = 'bar-row'; const label = document.createElement('span'); label.className = 'bar-label'; label.textContent = chart.labels[index]; const track = document.createElement('div'); track.className = 'bar-track'; const bar = document.createElement('div'); bar.className = 'bar-fill'; bar.style.width = `${Math.max(2, value / max * 100)}%`; track.append(bar); const amount = document.createElement('b'); amount.textContent = String(value); row.append(label, track, amount); bars.append(row); });
   card.append(bars); return card;
 }
 function renderAnalysis(data) {
   const out = $('analysisResult'); out.replaceChildren(); latestAnalysis = data;
-  const summary = document.createElement('div'); summary.className = 'analysis-summary';
-  const title = document.createElement('h3'); title.textContent = `${data.filename} · ${data.rows} rows · ${data.columns} columns`;
-  const metrics = document.createElement('div'); metrics.className = 'system-grid'; addMetric(metrics, 'Rows', data.rows.toLocaleString()); addMetric(metrics, 'Columns', data.columns); addMetric(metrics, 'Duplicate rows', data.duplicate_rows); addMetric(metrics, 'Columns with missing data', Object.values(data.missing_values).filter(value => value > 0).length);
-  summary.append(title, metrics); out.append(summary);
-  const insights = document.createElement('div'); insights.className = 'result-box'; const insightTitle = document.createElement('h3'); insightTitle.textContent = 'Data-quality and statistical findings'; const list = document.createElement('ul'); list.className = 'insight-list';
-  (data.insights || []).forEach(text => { const item = document.createElement('li'); item.textContent = text; list.append(item); }); insights.append(insightTitle, list);
-  if (data.ai_insights) { const aiTitle = document.createElement('h3'); aiTitle.textContent = 'Gemini commentary (aggregate statistics only)'; const aiText = document.createElement('p'); aiText.textContent = data.ai_insights; insights.append(aiTitle, aiText); }
-  out.append(insights);
+  const summary = document.createElement('div'); summary.className = 'analysis-summary'; const title = document.createElement('h3'); title.textContent = `${data.filename} · ${data.rows.toLocaleString()} rows · ${data.columns} columns`;
+  const metrics = document.createElement('div'); metrics.className = 'system-grid'; addMetric(metrics, 'Rows', data.rows.toLocaleString()); addMetric(metrics, 'Columns', data.columns); addMetric(metrics, 'Duplicate rows', data.duplicate_rows); addMetric(metrics, 'Columns with missing data', Object.values(data.missing_values).filter(value => value > 0).length); summary.append(title, metrics); out.append(summary);
+  const insights = document.createElement('div'); insights.className = 'result-box'; const insightTitle = document.createElement('h3'); insightTitle.textContent = 'Data-quality and statistical findings'; const list = document.createElement('ul'); list.className = 'insight-list'; (data.insights || []).forEach(text => { const item = document.createElement('li'); item.textContent = text; list.append(item); }); insights.append(insightTitle, list);
+  if (data.ai_insights) { const aiTitle = document.createElement('h3'); aiTitle.textContent = 'Groq commentary · aggregate statistics only'; const aiText = document.createElement('p'); aiText.textContent = data.ai_insights; insights.append(aiTitle, aiText); } out.append(insights);
   const numeric = data.numeric_summary || {}; const numericColumns = Object.keys(numeric);
-  if (numericColumns.length) {
-    const statsWrap = document.createElement('div'); statsWrap.className = 'result-box table-wrap';
-    const statsTitle = document.createElement('h3'); statsTitle.textContent = 'Descriptive statistics';
-    const statsTable = document.createElement('table'); const statsHead = document.createElement('thead'); const statsHeadRow = document.createElement('tr');
-    const firstHead = document.createElement('th'); firstHead.textContent = 'Measure'; statsHeadRow.append(firstHead);
-    numericColumns.forEach(column => { const th = document.createElement('th'); th.textContent = column; statsHeadRow.append(th); });
-    statsHead.append(statsHeadRow); statsTable.append(statsHead); const statsBody = document.createElement('tbody');
-    ['count', 'mean', 'std', 'min', '25%', '50%', '75%', 'max'].forEach(measure => {
-      const tr = document.createElement('tr'); const nameCell = document.createElement('td'); nameCell.textContent = measure; tr.append(nameCell);
-      numericColumns.forEach(column => { const td = document.createElement('td'); const value = numeric[column][measure]; td.textContent = value == null ? '—' : String(value); tr.append(td); });
-      statsBody.append(tr);
-    });
-    statsTable.append(statsBody); statsWrap.append(statsTitle, statsTable); out.append(statsWrap);
-  }
+  if (numericColumns.length) { const statsWrap = document.createElement('div'); statsWrap.className = 'result-box table-wrap'; const statsTitle = document.createElement('h3'); statsTitle.textContent = 'Descriptive statistics'; const statsTable = document.createElement('table'); const statsHead = document.createElement('thead'); const statsHeadRow = document.createElement('tr'); const firstHead = document.createElement('th'); firstHead.textContent = 'Measure'; statsHeadRow.append(firstHead); numericColumns.forEach(column => { const th = document.createElement('th'); th.textContent = column; statsHeadRow.append(th); }); statsHead.append(statsHeadRow); statsTable.append(statsHead); const statsBody = document.createElement('tbody');
+    ['count', 'mean', 'std', 'min', '25%', '50%', '75%', 'max'].forEach(measure => { const tr = document.createElement('tr'); const nameCell = document.createElement('td'); nameCell.textContent = measure; tr.append(nameCell); numericColumns.forEach(column => { const td = document.createElement('td'); const value = numeric[column][measure]; td.textContent = value == null ? '—' : String(value); tr.append(td); }); statsBody.append(tr); }); statsTable.append(statsBody); statsWrap.append(statsTitle, statsTable); out.append(statsWrap); }
   if (Array.isArray(data.charts) && data.charts.length) { const charts = document.createElement('div'); charts.className = 'charts-grid'; data.charts.forEach(chart => charts.append(renderChart(chart))); out.append(charts); }
-  const tableWrap = document.createElement('div'); tableWrap.className = 'result-box table-wrap'; const tableTitle = document.createElement('h3'); tableTitle.textContent = 'Preview · first 10 rows'; const table = document.createElement('table');
-  const columns = data.column_names || []; const thead = document.createElement('thead'); const header = document.createElement('tr'); columns.forEach(column => { const th = document.createElement('th'); th.textContent = column; header.append(th); }); thead.append(header); table.append(thead);
-  const tbody = document.createElement('tbody'); (data.preview || []).forEach(row => { const tr = document.createElement('tr'); columns.forEach(column => { const td = document.createElement('td'); td.textContent = row[column] == null ? '—' : String(row[column]); tr.append(td); }); tbody.append(tr); }); table.append(tbody); tableWrap.append(tableTitle, table); out.append(tableWrap);
-  const download = document.createElement('button'); download.className = 'secondary download-report'; download.textContent = 'Download analysis report (JSON)'; download.onclick = () => { const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = `${(data.filename || 'jarvis-analysis').replace(/[^a-zA-Z0-9._-]/g, '_')}.analysis.json`; link.click(); URL.revokeObjectURL(url); }; out.append(download);
+  const tableWrap = document.createElement('div'); tableWrap.className = 'result-box table-wrap'; const tableTitle = document.createElement('h3'); tableTitle.textContent = 'Preview · first 10 rows'; const table = document.createElement('table'); const columns = data.column_names || []; const thead = document.createElement('thead'); const header = document.createElement('tr'); columns.forEach(column => { const th = document.createElement('th'); th.textContent = column; header.append(th); }); thead.append(header); table.append(thead); const tbody = document.createElement('tbody'); (data.preview || []).forEach(row => { const tr = document.createElement('tr'); columns.forEach(column => { const td = document.createElement('td'); td.textContent = row[column] == null ? '—' : String(row[column]); tr.append(td); }); tbody.append(tr); }); table.append(tbody); tableWrap.append(tableTitle, table); out.append(tableWrap);
+  const download = document.createElement('button'); download.className = 'secondary download-report'; download.textContent = 'Download analysis report (JSON)'; download.onclick = () => downloadBlob(JSON.stringify(data, null, 2), `${safeFileName(data.filename || 'jarvis-analysis')}.analysis.json`, 'application/json'); out.append(download);
 }
-$('dataFile').onchange = async event => {
-  const file = event.target.files[0]; if (!file) return; const out = $('analysisResult'); out.textContent = 'Analyzing file…';
-  const form = new FormData(); form.append('file', file); form.append('include_ai_insights', $('aiInsightsOptIn').checked ? 'true' : 'false');
-  try { const result = await api('/api/analyze', { method: 'POST', body: form }); renderAnalysis(result); }
-  catch (error) { out.textContent = error.message; }
-  finally { event.target.value = ''; }
-};
+$('dataFile').onchange = async event => { const file = event.target.files[0]; if (!file) return; const out = $('analysisResult'); out.textContent = 'Analyzing dataset…'; const form = new FormData(); form.append('file', file); form.append('include_ai_insights', $('aiInsightsOptIn').checked ? 'true' : 'false'); try { renderAnalysis(await api('/api/analyze', { method: 'POST', body: form })); } catch (error) { out.textContent = error.message; } finally { event.target.value = ''; } };
 
 async function loadFiles() {
-  const list = $('fileList');
-  try { const data = await api('/api/files'); list.replaceChildren(); if (!data.files.length) { list.textContent = 'No files yet.'; return; } data.files.forEach(file => { const row = document.createElement('div'); row.className = 'file-item'; row.textContent = `▤ ${file.name} · ${file.size} bytes`; list.append(row); }); }
-  catch (error) { list.textContent = error.message; }
+  const list = $('fileList'); try { const data = await api('/api/files'); list.replaceChildren(); if (!data.files.length) { list.textContent = 'No files yet. Create a note above.'; return; }
+    data.files.forEach(file => { const row = document.createElement('div'); row.className = 'file-item'; const icon = document.createElement('span'); icon.textContent = '▤'; const info = document.createElement('div'); const name = document.createElement('b'); name.textContent = file.name; const size = document.createElement('small'); size.textContent = `${file.size.toLocaleString()} bytes`; info.append(name, size); const preview = document.createElement('button'); preview.className = 'secondary'; preview.textContent = 'Preview'; preview.onclick = () => previewFile(file.name); const download = document.createElement('button'); download.className = 'secondary'; download.textContent = 'Download'; download.onclick = async () => { try { const item = await api(`/api/files/${encodeURIComponent(file.name)}`); downloadBlob(item.content, safeFileName(file.name), 'text/plain'); } catch (error) { showToast(error.message); } }; row.append(icon, info, preview, download); list.append(row); });
+  } catch (error) { list.textContent = error.message; }
 }
-$('createFile').onclick = async () => {
-  try { await api('/api/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('fileName').value, content: $('fileContent').value }) }); $('fileName').value = ''; $('fileContent').value = ''; loadFiles(); }
-  catch (error) { alert(error.message); }
-};
+async function previewFile(name) {
+  const pane = $('filePreview'); pane.hidden = false; pane.textContent = 'Loading preview…';
+  try { const data = await api(`/api/files/${encodeURIComponent(name)}`); pane.replaceChildren(); const head = document.createElement('div'); head.className = 'file-preview-head'; const title = document.createElement('b'); title.textContent = data.name; const close = document.createElement('button'); close.className = 'secondary'; close.textContent = 'Close'; close.onclick = () => pane.hidden = true; const pre = document.createElement('pre'); pre.textContent = data.content; head.append(title, close); pane.append(head, pre); }
+  catch (error) { pane.textContent = error.message; }
+}
+$('createFile').onclick = async () => { try { await api('/api/files', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: $('fileName').value, content: $('fileContent').value }) }); $('fileName').value = ''; $('fileContent').value = ''; await loadFiles(); showToast('Workspace file created.'); } catch (error) { showToast(error.message); } };
+$('refreshFiles').onclick = loadFiles;
 async function loadSystem() {
-  const grid = $('systemGrid'); grid.textContent = 'Loading…';
+  const grid = $('systemGrid'); grid.textContent = 'Loading server metrics…';
   try { const data = await api('/api/system'); grid.replaceChildren(); [['Runtime OS', data.os], ['CPU usage', `${data.cpu_percent}%`], ['Memory used', `${data.ram_percent}%`], ['Installed RAM', `${data.ram_total_gb} GB`], ['Disk used', `${data.disk_percent}%`], ['Host', data.hostname]].forEach(([label, value]) => addMetric(grid, label, value)); }
   catch (error) { grid.textContent = error.message; }
 }
 $('refreshSystem').onclick = loadSystem;
+$('groqCheckBtn').onclick = async () => {
+  const button = $('groqCheckBtn'); button.disabled = true; button.textContent = 'Testing Groq…'; $('groqDiagLed').className = 'diag-led'; $('groqDiagTitle').textContent = 'Testing provider'; $('groqDiagText').textContent = 'Sending a short authenticated request to Groq.'; $('groqStatusResult').textContent = 'Waiting for Groq response…';
+  try { const data = await api('/api/ai/check', { method: 'POST' }); $('groqDiagLed').className = 'diag-led good'; $('groqDiagTitle').textContent = 'Groq connection successful'; $('groqDiagText').textContent = `${data.model} responded in ${data.latency_ms.toLocaleString()} ms.`; $('groqStatusResult').textContent = `Provider: ${data.provider}\nModel: ${data.model}\nRound-trip: ${data.latency_ms} ms`; showToast('Groq connection is working.'); }
+  catch (error) { $('groqDiagLed').className = 'diag-led bad'; $('groqDiagTitle').textContent = 'Groq connection failed'; $('groqDiagText').textContent = error.message; $('groqStatusResult').textContent = error.message; }
+  finally { button.disabled = false; button.textContent = 'Test Groq connection ↗'; }
+};
 async function loadAudit() {
   const list = $('auditList'); list.textContent = 'Loading activity…';
-  try {
-    const data = await api('/api/audit'); list.replaceChildren();
-    if (!data.events.length) { list.textContent = 'No activity recorded yet.'; return; }
-    data.events.forEach(event => { const row = document.createElement('div'); row.className = 'audit-row'; const info = document.createElement('div'); const title = document.createElement('b'); title.textContent = event.event.replaceAll('_', ' '); const detail = document.createElement('small'); detail.textContent = event.detail || ''; info.append(title, detail); const time = document.createElement('time'); time.textContent = event.time ? new Date(event.time).toLocaleString() : ''; const state = document.createElement('span'); state.className = `audit-status ${event.status === 'success' || event.status === 'online' ? 'good' : event.status === 'denied' || event.status === 'error' ? 'bad' : ''}`; state.textContent = event.status; row.append(info, state, time); list.append(row); });
+  try { const data = await api('/api/audit'); list.replaceChildren(); if (!data.events.length) { list.textContent = 'No activity recorded yet.'; return; }
+    data.events.forEach(event => { const row = document.createElement('div'); row.className = 'audit-row'; const info = document.createElement('div'); const title = document.createElement('b'); title.textContent = String(event.event || 'event').replaceAll('_', ' '); const detail = document.createElement('small'); detail.textContent = event.detail || ''; info.append(title, detail); const time = document.createElement('time'); time.textContent = event.time ? new Date(event.time).toLocaleString() : ''; const state = document.createElement('span'); state.className = `audit-status ${event.status === 'success' || event.status === 'online' ? 'good' : event.status === 'denied' || event.status === 'error' ? 'bad' : ''}`; state.textContent = event.status || 'info'; row.append(info, state, time); list.append(row); });
   } catch (error) { list.textContent = error.message; }
 }
 $('refreshAudit').onclick = loadAudit;
 rawApi('/api/health').then(data => { if (!data.auth_configured) $('loginError').textContent = 'Owner setup required: set JARVIS_ADMIN_PASSWORD and JARVIS_SECRET_KEY in your hosting environment.'; }).catch(() => {});
+renderHistoryList();

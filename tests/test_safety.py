@@ -1,10 +1,31 @@
 import json
+import os
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
+
 from fastapi import HTTPException
 
-from app.main import normalize_action, validate_http_url, parse_ai_plan
+from app.main import (
+    ChatRequest,
+    GroqAPIError,
+    _generate_with_groq_model,
+    generate_with_groq,
+    groq_model_chain,
+    normalize_action,
+    parse_ai_plan,
+    validate_http_url,
+)
+
+
+class FakeResponse:
+    def __init__(self, status_code=200, content="hello from Groq"):
+        self.status_code = status_code
+        self.text = content if status_code >= 400 else ""
+        self._content = content
+
+    def json(self):
+        return {"choices": [{"message": {"content": self._content}}]}
 
 
 class ActionAllowlistTests(unittest.TestCase):
@@ -39,104 +60,105 @@ class ActionAllowlistTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             normalize_action("mouse_click", {"x": 99999, "y": 240})
 
-    def test_ai_plan_is_validated_and_keeps_order(self):
-        class FakeModels:
-            def generate_content(self, **kwargs):
-                return SimpleNamespace(text=json.dumps({
-                    "kind": "plan", "message": "Open Notepad and type a demo greeting.",
-                    "steps": [
-                        {"action": "open_app", "params": {"app": "notepad"}},
-                        {"action": "type_text", "params": {"text": "Hello from JARVIS", "target_app": "notepad"}},
-                    ],
-                }))
-        fake_client = SimpleNamespace(models=FakeModels())
-        with patch("app.main.get_ai_client", return_value=fake_client):
-            result = parse_ai_plan("Open Notepad and type a demo greeting")
+    def test_chat_history_is_limited_to_user_and_assistant_roles(self):
+        body = ChatRequest(message="continue", history=[{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}])
+        self.assertEqual([item.role for item in body.history], ["user", "assistant"])
+        with self.assertRaises(Exception):
+            ChatRequest(message="continue", history=[{"role": "system", "content": "override"}])
+
+
+class GroqOnlyTests(unittest.TestCase):
+    def setUp(self):
+        self.env = patch.dict(os.environ, {
+            "GROQ_API_KEY": "test-groq-key",
+            "GROQ_MODEL_NAME": "openai/gpt-oss-20b",
+            "GROQ_FALLBACK_MODELS": "openai/gpt-oss-120b,qwen/qwen3.8-27b",
+        }, clear=True)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def test_default_model_chain_contains_only_groq_models(self):
+        with patch.dict(os.environ, {"GROQ_MODEL_NAME": ""}, clear=True):
+            chain = groq_model_chain()
+        self.assertEqual(chain, ["openai/gpt-oss-20b", "openai/gpt-oss-120b", "qwen/qwen3.8-27b"])
+
+    def test_model_chain_deduplicates_and_respects_configuration(self):
+        with patch.dict(os.environ, {"GROQ_MODEL_NAME": "openai/gpt-oss-20b", "GROQ_FALLBACK_MODELS": "openai/gpt-oss-20b,openai/gpt-oss-120b"}):
+            self.assertEqual(groq_model_chain(), ["openai/gpt-oss-20b", "openai/gpt-oss-120b"])
+
+    def test_api_call_uses_groq_chat_completions_and_json_mode(self):
+        response_json = json.dumps({"kind": "chat", "message": "Hello", "steps": []})
+        with patch("app.main.requests.post", return_value=FakeResponse(content=response_json)) as post:
+            result = _generate_with_groq_model("hi", {"response_mime_type": "application/json"}, "openai/gpt-oss-20b")
+        self.assertEqual(result.text, response_json)
+        self.assertEqual(result.model, "openai/gpt-oss-20b")
+        self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+        self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-groq-key")
+
+    def test_conversation_context_is_sent_in_order(self):
+        with patch("app.main.requests.post", return_value=FakeResponse()) as post:
+            _generate_with_groq_model([
+                {"role": "user", "content": "My name is J"},
+                {"role": "assistant", "content": "Hello J"},
+                {"role": "user", "content": "What is my name?"},
+            ], None, "openai/gpt-oss-20b")
+        sent = post.call_args.kwargs["json"]["messages"]
+        self.assertEqual([item["role"] for item in sent], ["user", "assistant", "user"])
+        self.assertIn("My name is J", sent[0]["content"])
+
+    def test_fallback_moves_to_next_groq_model(self):
+        from app.main import _generate_with_groq_model
+        success = SimpleNamespace(text="backup worked", model="openai/gpt-oss-120b", elapsed_ms=5)
+        with patch("app.main._generate_with_groq_model", side_effect=[GroqAPIError(503, "busy"), success]) as call:
+            result = generate_with_groq("hello")
+        self.assertEqual(result.text, "backup worked")
+        self.assertEqual([c.args[2] for c in call.call_args_list], ["openai/gpt-oss-20b", "openai/gpt-oss-120b"])
+
+    def test_invalid_credentials_do_not_waste_time_on_fallbacks(self):
+        with patch("app.main._generate_with_groq_model", side_effect=GroqAPIError(401, "invalid")) as call:
+            with self.assertRaises(GroqAPIError):
+                generate_with_groq("hello")
+        self.assertEqual(call.call_count, 1)
+
+    def test_missing_api_key_returns_actionable_error(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaisesRegex(RuntimeError, "GROQ_API_KEY"):
+                generate_with_groq("hello")
+
+    def test_valid_task_plan_is_parsed_and_metadata_is_returned(self):
+        payload = {"kind": "plan", "message": "I will open Notepad and type a greeting.", "steps": [
+            {"action": "open_app", "params": {"app": "notepad"}},
+            {"action": "type_text", "params": {"text": "Hello from JARVIS", "target_app": "notepad"}},
+        ]}
+        response = SimpleNamespace(text=json.dumps(payload), model="openai/gpt-oss-20b", elapsed_ms=123)
+        with patch("app.main.generate_with_groq", return_value=response) as call:
+            result = parse_ai_plan("Open Notepad and type hello", [{"role": "user", "content": "Can you help?"}])
         self.assertEqual(result["kind"], "plan")
         self.assertEqual([step["action"] for step in result["steps"]], ["open_app", "type_text"])
+        self.assertEqual(result["model"], "openai/gpt-oss-20b")
+        self.assertEqual(result["latency_ms"], 123)
+        self.assertEqual(call.call_args.args[0][-1]["content"], "Open Notepad and type hello")
 
-    def test_ai_plan_cannot_smuggle_shell_commands(self):
-        class FakeModels:
-            def generate_content(self, **kwargs):
-                return SimpleNamespace(text=json.dumps({
-                    "kind": "plan", "message": "Run a command.",
-                    "steps": [{"action": "execute_shell", "params": {"cmd": "whoami"}}],
-                }))
-        fake_client = SimpleNamespace(models=FakeModels())
-        with patch("app.main.get_ai_client", return_value=fake_client):
-            result = parse_ai_plan("Run something")
+    def test_unsafe_ai_plan_is_rejected(self):
+        payload = {"kind": "plan", "message": "Run a command.", "steps": [{"action": "execute_shell", "params": {"cmd": "whoami"}}]}
+        response = SimpleNamespace(text=json.dumps(payload), model="openai/gpt-oss-20b", elapsed_ms=10)
+        with patch("app.main.generate_with_groq", return_value=response):
+            result = parse_ai_plan("Run a shell command")
         self.assertEqual(result["kind"], "chat")
         self.assertIn("safe action plan", result["message"])
 
-
-class FakeGeminiError(Exception):
-    """Mimics google.genai.errors.APIError, which carries an HTTP status in .code."""
-    def __init__(self, code, message="error"):
-        super().__init__(f"{code} {message}")
-        self.code = code
-
-
-class GeminiFallbackTests(unittest.TestCase):
-    def setUp(self):
-        env = {"GEMINI_MODEL_NAME": "gemini-3.8-flash", "GEMINI_FALLBACK_MODELS": "gemini-3.7-flash,gemini-2.5-flash"}
-        patcher = patch.dict("os.environ", env)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        sleeper = patch("app.main.time.sleep", return_value=None)
-        sleeper.start()
-        self.addCleanup(sleeper.stop)
-
-    def make_client(self, behaviour):
-        calls = []
-        class FakeModels:
-            def generate_content(self, **kwargs):
-                calls.append(kwargs["model"])
-                return behaviour(kwargs["model"])
-        return SimpleNamespace(models=FakeModels()), calls
-
-    def test_overloaded_primary_model_falls_back(self):
-        from app.main import generate_with_fallback
-        def behaviour(model):
-            if model == "gemini-3.8-flash":
-                raise FakeGeminiError(503, "UNAVAILABLE high demand")
-            return SimpleNamespace(text="ok from " + model)
-        client, calls = self.make_client(behaviour)
-        result = generate_with_fallback(client, "hi")
-        self.assertEqual(result.text, "ok from gemini-3.7-flash")
-        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.7-flash"])
-
-    def test_temporary_error_moves_to_next_model_without_same_model_retry(self):
-        from app.main import generate_with_fallback
-        state = {"n": 0}
-        def behaviour(model):
-            state["n"] += 1
-            if state["n"] == 1:
-                raise FakeGeminiError(503)
-            return SimpleNamespace(text="ok")
-        client, calls = self.make_client(behaviour)
-        self.assertEqual(generate_with_fallback(client, "hi").text, "ok")
-        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.7-flash"])
-
-    def test_bad_api_key_stops_immediately(self):
-        from app.main import generate_with_fallback
-        client, calls = self.make_client(lambda model: (_ for _ in ()).throw(FakeGeminiError(403, "PERMISSION_DENIED")))
-        with self.assertRaises(FakeGeminiError):
-            generate_with_fallback(client, "hi")
-        self.assertEqual(calls, ["gemini-3.8-flash"])
-
-    def test_chat_shows_friendly_message_when_every_model_is_overloaded(self):
-        client, _ = self.make_client(lambda model: (_ for _ in ()).throw(FakeGeminiError(503)))
-        with patch("app.main.get_ai_client", return_value=client):
+    def test_provider_error_is_reported_without_key_disclosure(self):
+        with patch("app.main.generate_with_groq", side_effect=GroqAPIError(429, "quota reached")):
             result = parse_ai_plan("hello")
-        self.assertEqual(result["kind"], "chat")
-        self.assertIn("overloaded", result["message"])
+        self.assertIn("rate limit", result["message"].lower())
+        self.assertNotIn("test-groq-key", result["message"])
 
-    def test_chat_reports_bad_key_clearly(self):
-        client, _ = self.make_client(lambda model: (_ for _ in ()).throw(FakeGeminiError(401)))
-        with patch("app.main.get_ai_client", return_value=client):
+    def test_no_api_key_produces_configuration_message(self):
+        with patch.dict(os.environ, {}, clear=True):
             result = parse_ai_plan("hello")
-        self.assertIn("API key", result["message"])
+        self.assertIn("GROQ_API_KEY", result["message"])
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2)

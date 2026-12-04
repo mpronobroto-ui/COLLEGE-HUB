@@ -5,7 +5,6 @@ import base64
 import hashlib
 import hmac
 import ipaddress
-from functools import lru_cache
 import json
 import logging
 import os
@@ -17,6 +16,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
+from types import SimpleNamespace
 from urllib.parse import quote_plus, urlparse
 
 import pandas as pd
@@ -27,11 +27,6 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-
-try:
-    from google import genai
-except ImportError:  # AI remains optional until configured.
-    genai = None
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -48,17 +43,18 @@ MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 logger = logging.getLogger("jarvis.ai")
 
-# --- Gemini reliability settings -------------------------------------------------
-# Google's API sometimes answers "503 UNAVAILABLE - high demand" for a single model.
-# JARVIS retries briefly, then falls back to other models so chat keeps working.
-# Prefer the lightweight Flash-Lite model for lower first-token latency. The previous
-# fallback list included aliases that may route back to the same overloaded backend.
-DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
-DEFAULT_GEMINI_FALLBACKS = "gemini-3.1-flash-lite,gemini-3.8-flash"
-GEMINI_REQUEST_TIMEOUT_MS = 8_000          # cap each provider attempt without cutting off normal replies
-GEMINI_TOTAL_BUDGET_SECONDS = 25           # bound the three-model fallback chain
+# --- Groq-only AI configuration ---------------------------------------------------
+# Groq's OpenAI-compatible API is the sole LLM provider in this build.
+# GPT-OSS 20B is the low-latency primary. Independent Groq-hosted model IDs
+# are tried in order only when the previous model returns an error.
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+DEFAULT_GROQ_FALLBACKS = "openai/gpt-oss-120b,qwen/qwen3.8-27b"
+GROQ_CONNECT_TIMEOUT_SECONDS = 3
+GROQ_READ_TIMEOUT_SECONDS = 8
+GROQ_TOTAL_BUDGET_SECONDS = 20
+GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-app = FastAPI(title="JARVIS AI", version="3.0.1")
+app = FastAPI(title="JARVIS AI", version="3.2.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 pair_codes: dict[str, dict[str, Any]] = {}
@@ -80,8 +76,14 @@ ALLOWED_KEYS = {
 }
 
 
+class ConversationMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=4000)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
+    history: list[ConversationMessage] = Field(default_factory=list, max_length=16)
 
 
 class FileCreateRequest(BaseModel):
@@ -220,39 +222,12 @@ def safe_workspace_path(name: str) -> Path:
     return candidate
 
 
-@lru_cache(maxsize=1)
-def get_ai_client():
-    key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not key or genai is None:
-        return None
-    try:
-        from google.genai import types as genai_types
-        http_kwargs: dict[str, Any] = {"timeout": GEMINI_REQUEST_TIMEOUT_MS}
-        # The GenAI SDK may retry 5xx responses internally with exponential backoff.
-        # That hidden wait defeats JARVIS's own fast model fallback, so request one
-        # attempt per model and let generate_with_fallback move to the next model.
-        retry_options_type = getattr(genai_types, "HttpRetryOptions", None)
-        if retry_options_type is not None:
-            http_kwargs["retry_options"] = retry_options_type(attempts=1)
-        return genai.Client(
-            api_key=key,
-            http_options=genai_types.HttpOptions(**http_kwargs),
-        )
-    except Exception:
-        # Compatibility path for older google-genai versions.
-        try:
-            return genai.Client(api_key=key)
-        except Exception:
-            logger.exception("Could not initialize the Gemini client")
-            return None
-
-
-def gemini_model_chain() -> list[str]:
-    """Primary model first, then backups (comma-separated GEMINI_FALLBACK_MODELS), no duplicates."""
-    primary = os.getenv("GEMINI_MODEL_NAME", "").strip() or DEFAULT_GEMINI_MODEL
-    raw_fallbacks = os.getenv("GEMINI_FALLBACK_MODELS")
+def groq_model_chain() -> list[str]:
+    """Return the configured Groq model and distinct Groq-only fallbacks."""
+    primary = os.getenv("GROQ_MODEL_NAME", "").strip() or DEFAULT_GROQ_MODEL
+    raw_fallbacks = os.getenv("GROQ_FALLBACK_MODELS")
     if raw_fallbacks is None:
-        raw_fallbacks = DEFAULT_GEMINI_FALLBACKS
+        raw_fallbacks = DEFAULT_GROQ_FALLBACKS
     chain: list[str] = []
     for name in [primary, *raw_fallbacks.split(",")]:
         name = name.strip()
@@ -261,78 +236,122 @@ def gemini_model_chain() -> list[str]:
     return chain
 
 
-def gemini_error_status(exc: Exception) -> int | None:
-    """HTTP status code carried by a google-genai APIError (None for network/timeout errors)."""
-    for attr in ("code", "status_code"):
-        value = getattr(exc, attr, None)
-        if isinstance(value, int):
-            return value
-    return None
+class GroqAPIError(RuntimeError):
+    def __init__(self, status_code: int | None, message: str):
+        super().__init__(message)
+        self.status_code = status_code
 
 
-def is_gemini_key_problem(exc: Exception) -> bool:
-    status = gemini_error_status(exc)
-    text = str(exc).lower()
-    return status in {401, 403} or "api key not valid" in text or "api_key_invalid" in text or "permission_denied" in text
+def groq_error_status(exc: Exception) -> int | None:
+    """Extract an HTTP status from Groq/API or requests exceptions."""
+    status = getattr(exc, "status_code", None)
+    if isinstance(status, int):
+        return status
+    response = getattr(exc, "response", None)
+    status = getattr(response, "status_code", None)
+    return status if isinstance(status, int) else None
 
 
-def generate_with_fallback(client, contents, config=None):
-    """Try distinct fast models with one short request each and a bounded total budget."""
-    deadline = time.monotonic() + GEMINI_TOTAL_BUDGET_SECONDS
+def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, model: str):
+    api_key = os.getenv("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY is not configured")
+
+    options = config or {}
+    messages: list[dict[str, str]] = []
+    system_instruction = options.get("system_instruction")
+    if system_instruction:
+        messages.append({"role": "system", "content": str(system_instruction)})
+    if isinstance(contents, list):
+        for item in contents[-17:]:
+            if isinstance(item, dict) and item.get("role") in {"user", "assistant"}:
+                content = str(item.get("content", ""))[:4000]
+                if content.strip():
+                    messages.append({"role": item["role"], "content": content})
+    else:
+        user_content = contents if isinstance(contents, str) else str(contents)
+        messages.append({"role": "user", "content": user_content})
+
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "temperature": float(options.get("temperature", 0.3)),
+        "max_completion_tokens": int(options.get("max_output_tokens", 1200)),
+    }
+    if options.get("response_mime_type") == "application/json":
+        payload["response_format"] = {"type": "json_object"}
+    if model.startswith("openai/gpt-oss-"):
+        payload["reasoning_effort"] = "low"
+        if "response_format" in payload:
+            payload["reasoning_format"] = "hidden"
+
+    started = time.monotonic()
+    response = requests.post(
+        GROQ_API_URL,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json=payload,
+        timeout=(GROQ_CONNECT_TIMEOUT_SECONDS, GROQ_READ_TIMEOUT_SECONDS),
+    )
+    if response.status_code >= 400:
+        detail = response.text[:500].replace(api_key, "[REDACTED_GROQ_API_KEY]")
+        raise GroqAPIError(response.status_code, detail)
+    try:
+        data = response.json()
+        text = data["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise GroqAPIError(response.status_code, f"Invalid Groq response: {type(exc).__name__}") from exc
+    if not isinstance(text, str) or not text.strip():
+        raise GroqAPIError(response.status_code, "Groq returned an empty response")
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    logger.info("Groq response succeeded (model=%s, elapsed_ms=%d)", model, elapsed_ms)
+    return SimpleNamespace(text=text, model=model, elapsed_ms=elapsed_ms)
+
+
+def generate_with_groq(contents: Any, config: dict[str, Any] | None = None):
+    """Call Groq models in order, moving to another model on transient/model errors."""
+    if not os.getenv("GROQ_API_KEY", "").strip():
+        raise RuntimeError("GROQ_API_KEY is not configured")
+
+    models = groq_model_chain()
+    deadline = time.monotonic() + GROQ_TOTAL_BUDGET_SECONDS
     last_exc: Exception | None = None
-    models = gemini_model_chain()
-
     for index, model in enumerate(models, start=1):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0.25:
-            logger.warning("Gemini fallback budget exhausted before model=%s", model)
+        if time.monotonic() >= deadline:
+            logger.warning("Groq fallback time budget exhausted before model=%s", model)
             break
-
-        attempt_started = time.monotonic()
+        started = time.monotonic()
         try:
-            kwargs: dict[str, Any] = {"model": model, "contents": contents}
-            if config is not None:
-                kwargs["config"] = config
-            response = client.models.generate_content(**kwargs)
-            elapsed_ms = int((time.monotonic() - attempt_started) * 1000)
-            logger.info("Gemini response succeeded (model=%s, elapsed_ms=%d)", model, elapsed_ms)
-            if last_exc is not None:
-                logger.warning("Gemini answered using model=%s after an earlier model failure", model)
-            return response
+            return _generate_with_groq_model(contents, config, model)
         except Exception as exc:
             last_exc = exc
-            if is_gemini_key_problem(exc):
-                raise
-            status = gemini_error_status(exc)
-            elapsed_ms = int((time.monotonic() - attempt_started) * 1000)
-            safe_text = str(exc).replace(
-                os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]"
-            )[:300]
+            status = groq_error_status(exc)
+            safe_text = str(exc).replace(os.getenv("GROQ_API_KEY", "__NO_KEY__"), "[REDACTED_GROQ_API_KEY]")[:500]
             logger.warning(
-                "Gemini call failed (model=%s, model_index=%d/%d, elapsed_ms=%d, status=%s): %s",
-                model, index, len(models), elapsed_ms, status, safe_text,
+                "Groq request failed (model=%s, model_index=%d/%d, elapsed_ms=%d, status=%s): %s",
+                model, index, len(models), int((time.monotonic() - started) * 1000), status, safe_text,
             )
-            # For transient errors, the next model is the recovery attempt. Do not
-            # wait and retry the same overloaded model before trying a different one.
-            continue
-
+            # Invalid credentials affect every model; do not waste time rotating.
+            if status in {401, 403}:
+                raise
     if last_exc is not None:
         raise last_exc
-    raise TimeoutError("Gemini fallback time budget expired before a model could be called")
+    raise RuntimeError("No Groq model is configured. Set GROQ_MODEL_NAME or GROQ_FALLBACK_MODELS.")
 
 
-def gemini_failure_message(exc: Exception) -> str:
-    """Plain-language explanation for the chat window (never includes the key)."""
-    status = gemini_error_status(exc)
-    if is_gemini_key_problem(exc):
-        return ("Gemini rejected the API key. Create a fresh key in Google AI Studio, paste it into "
-                "GEMINI_API_KEY in Render > Environment (no spaces or quotes), then redeploy.")
-    if status == 404:
-        return "Gemini could not find that model name. Check GEMINI_MODEL_NAME in Render > Environment."
+def groq_failure_message(exc: Exception) -> str:
+    """Explain Groq-only failures without exposing credentials."""
+    status = groq_error_status(exc)
+    if isinstance(exc, RuntimeError) and "GROQ_API_KEY" in str(exc):
+        return "Groq is not configured. Add GROQ_API_KEY in Render → Environment, then redeploy."
+    if status in {401, 403}:
+        return "Groq rejected GROQ_API_KEY. Create a new Groq API key and update it in Render → Environment."
     if status == 429:
-        return "Gemini's rate limit or free quota was reached. Wait a minute and try again."
-    return ("Google's Gemini service is temporarily unavailable or overloaded. JARVIS tried its "
-            "fast backup models but none responded. Please try again shortly.")
+        return "Groq's rate limit or usage quota was reached. Check your Groq Console usage and limits."
+    if status == 404:
+        return "Groq could not find one of the configured model IDs. Check GROQ_MODEL_NAME and GROQ_FALLBACK_MODELS against Groq's active model list."
+    if status in {500, 502, 503, 504} or isinstance(exc, requests.RequestException):
+        return "Groq is temporarily unavailable. JARVIS tried its configured Groq backup models; please try again shortly."
+    return "JARVIS could not get a response from Groq. Check Render Logs for the Groq HTTP status and model error."
 
 
 def validate_http_url(value: str) -> str:
@@ -442,56 +461,58 @@ def run_local_tool(message: str) -> dict[str, Any] | None:
     return None
 
 
-def parse_ai_plan(message: str) -> dict[str, Any]:
-    client = get_ai_client()
-    if client is None:
-        return {"kind": "chat", "message": "Gemini is not configured. Add GEMINI_API_KEY in Render Environment to enable AI planning and chat."}
+def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+    if not os.getenv("GROQ_API_KEY", "").strip():
+        return {"kind": "chat", "message": "Groq is not configured. Add GROQ_API_KEY in Render Environment."}
     instruction = """You are JARVIS, a browser-based AI assistant with a local companion. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). If the request is a normal question, use kind='chat', answer in message, and steps=[]. If the user asks for computer tasks, use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never propose shell commands, scripts, arbitrary file access, deleting data, sending messages, purchases, account changes, payments, security setting changes, or actions outside this list. Never claim tasks have happened. Each step is presented for user approval separately in the browser and must receive a second approval in the companion terminal. For multi-step tasks, order the steps logically. If the user asks for unsupported or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask the user or explain what information is needed. For text entry, only propose type_text when the requested exact text is clear."""
     try:
-        response = generate_with_fallback(
-            client,
-            message,
+        context = [
+            {"role": item.get("role"), "content": str(item.get("content", ""))[:4000]}
+            for item in (history or [])[-16:]
+            if item.get("role") in {"user", "assistant"} and str(item.get("content", "")).strip()
+        ]
+        context.append({"role": "user", "content": message})
+        response = generate_with_groq(
+            context,
             {"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 900},
         )
+        model_used = getattr(response, "model", None)
+        latency_ms = getattr(response, "elapsed_ms", None)
         try:
             raw = json.loads(response.text or "{}")
         except json.JSONDecodeError:
             # The model answered but not as clean JSON (for example a truncated reply): show it as chat text.
-            return {"kind": "chat", "message": str(response.text or "JARVIS could not prepare a response.")[:4000]}
+            return {"kind": "chat", "message": str(response.text or "JARVIS could not prepare a response.")[:4000], "model": model_used, "latency_ms": latency_ms}
         kind = raw.get("kind")
         answer = str(raw.get("message", "JARVIS could not prepare a response."))[:4000]
         if kind != "plan":
-            return {"kind": "chat", "message": answer}
+            return {"kind": "chat", "message": answer, "model": model_used, "latency_ms": latency_ms}
         raw_steps = raw.get("steps", [])
         if not isinstance(raw_steps, list) or not raw_steps or len(raw_steps) > 5:
-            return {"kind": "chat", "message": answer or "I couldn't create a valid task plan."}
+            return {"kind": "chat", "message": answer or "I couldn't create a valid task plan.", "model": model_used, "latency_ms": latency_ms}
         steps = []
         for item in raw_steps:
             if not isinstance(item, dict):
                 raise ValueError("Invalid task step")
             action, params = normalize_action(str(item.get("action", "")), item.get("params", {}) if isinstance(item.get("params"), dict) else {})
             steps.append({"action": action, "params": params})
-        return {"kind": "plan", "message": answer, "steps": steps}
+        return {"kind": "plan", "message": answer, "steps": steps, "model": model_used, "latency_ms": latency_ms}
     except (HTTPException, ValueError, TypeError, KeyError):
-        return {"kind": "chat", "message": "I couldn't create a safe action plan from that request. Try making the task more specific, or use the approved controls in My computer."}
+        return {"kind": "chat", "message": "I couldn't create a safe action plan from that request. Try making the task more specific, or use the approved controls in My computer.", "model": locals().get("model_used"), "latency_ms": locals().get("latency_ms")}
     except Exception as exc:
         # Log the actionable provider error without exposing the configured API key.
-        error_text = str(exc).replace(os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]")
-        error_text = error_text[:1200]
-        model_names = ", ".join(gemini_model_chain())
+        error_text = str(exc).replace(os.getenv("GROQ_API_KEY", "__NO_KEY__"), "[REDACTED_GROQ_API_KEY]")[:1200]
+        model_names = ", ".join(groq_model_chain())
+        status = groq_error_status(exc)
         logger.error(
-            "Gemini planner request failed after retries (models=%s, exception=%s, status=%s): %s",
-            model_names,
-            type(exc).__name__,
-            gemini_error_status(exc),
-            error_text,
+            "AI planner request failed (groq_models=%s, exception=%s, status=%s): %s",
+            model_names, type(exc).__name__, status, error_text,
         )
         audit_event(
-            "ai_planning_error",
-            status="error",
-            detail=f"Gemini planner failed: {type(exc).__name__} status={gemini_error_status(exc)} (models={model_names})",
+            "ai_planning_error", status="error",
+            detail=f"AI planner failed: {type(exc).__name__} status={status} (groq_models={model_names})",
         )
-        return {"kind": "chat", "message": gemini_failure_message(exc)}
+        return {"kind": "chat", "message": groq_failure_message(exc), "model": None, "latency_ms": None}
 
 
 @app.middleware("http")
@@ -512,10 +533,33 @@ async def home():
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.post("/api/ai/check")
+async def check_groq(_: str = Depends(require_auth)):
+    """Make one short authenticated Groq request to verify the configured API key/model."""
+    started = time.monotonic()
+    try:
+        result = await asyncio.to_thread(
+            generate_with_groq,
+            "Reply with the single word READY.",
+            {"temperature": 0, "max_output_tokens": 8},
+        )
+        return {"ok": True, "provider": "Groq", "model": result.model,
+                "latency_ms": int((time.monotonic() - started) * 1000)}
+    except Exception as exc:
+        status = groq_error_status(exc)
+        logger.warning("Groq connection test failed (status=%s): %s", status, str(exc)[:400])
+        raise HTTPException(503, groq_failure_message(exc))
+
+
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "ai_configured": bool(os.getenv("GEMINI_API_KEY")), "ai_models": gemini_model_chain(), "auth_configured": auth_is_configured(),
-            "hosting": "render" if IS_RENDER else "local", "workspace_persistent": bool(os.getenv("JARVIS_PERSISTENT_DIR"))}
+    groq_configured = bool(os.getenv("GROQ_API_KEY", "").strip())
+    models = groq_model_chain() if groq_configured else []
+    return {"ok": True, "ai_configured": groq_configured, "ai_provider": "Groq" if groq_configured else None,
+            "ai_providers": ["groq"] if groq_configured else [], "ai_models": models,
+            "groq_model": models[0] if models else None, "groq_fallback_count": max(0, len(models) - 1),
+            "auth_configured": auth_is_configured(), "hosting": "render" if IS_RENDER else "local",
+            "workspace_persistent": bool(os.getenv("JARVIS_PERSISTENT_DIR"))}
 
 
 @app.post("/api/login")
@@ -553,11 +597,13 @@ async def chat(body: ChatRequest, _: str = Depends(require_auth)):
     direct = run_local_tool(message)
     if direct:
         return direct
-    result = await asyncio.to_thread(parse_ai_plan, message)
+    history = [{"role": item.role, "content": item.content} for item in body.history[-16:]]
+    result = await asyncio.to_thread(parse_ai_plan, message, history)
+    ai_meta = {"provider": "Groq", "model": result.get("model"), "latency_ms": result.get("latency_ms")}
     if result.get("kind") == "plan":
         audit_event("task_plan_created", status="pending", detail=f"{len(result['steps'])} approved-action step(s) proposed")
-        return {"type": "task_plan", "message": result["message"], "steps": result["steps"]}
-    return {"type": "text", "message": result.get("message", "I couldn't generate a response.")}
+        return {"type": "task_plan", "message": result["message"], "steps": result["steps"], "ai": ai_meta}
+    return {"type": "text", "message": result.get("message", "I couldn't generate a response."), "ai": ai_meta}
 
 
 @app.get("/api/audit")
@@ -726,24 +772,22 @@ async def analyze_file(
             "insights": build_insights(frame), "charts": build_charts(frame),
         }
         if include_ai_insights:
-            client = get_ai_client()
-            if client is None:
-                result["ai_insights"] = "AI insights are unavailable because GEMINI_API_KEY is not configured."
+            if not os.getenv("GROQ_API_KEY", "").strip():
+                result["ai_insights"] = "AI insights are unavailable because GROQ_API_KEY is not configured."
             else:
-                # Only aggregate statistics and column labels are sent to Gemini. Original rows are not sent.
+                # Only aggregate statistics and column labels are sent to Groq. Original rows are not sent.
                 aggregate = {"rows": result["rows"], "columns": result["columns"], "column_names": result["column_names"],
                              "missing_values": result["missing_values"], "numeric_summary": numeric_summary,
                              "duplicate_rows": result["duplicate_rows"], "deterministic_insights": result["insights"]}
                 try:
                     ai_response = await asyncio.to_thread(
-                        generate_with_fallback,
-                        client,
+                        generate_with_groq,
                         "Explain the main patterns and data-quality considerations in this aggregate dataset summary. Do not invent causes or claim correlation unless supported. Give 3-5 concise, practical insights. Summary:\n" + json.dumps(aggregate, default=str),
                     )
                     result["ai_insights"] = str(ai_response.text or "No AI summary returned.")[:4000]
                 except Exception as exc:
-                    logger.error("Gemini spreadsheet summary failed (status=%s): %s", gemini_error_status(exc), str(exc)[:300])
-                    result["ai_insights"] = "Gemini could not generate a summary right now. The statistical report is still available."
+                    logger.error("AI spreadsheet summary failed (status=%s): %s", groq_error_status(exc), str(exc)[:300])
+                    result["ai_insights"] = "Groq could not generate a summary right now. The statistical report is still available."
         audit_event("spreadsheet_analyzed", status="success", detail=f"{result['filename']} · {result['rows']} rows · {result['columns']} columns")
         return result
     except HTTPException:

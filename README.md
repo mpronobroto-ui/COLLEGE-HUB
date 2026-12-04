@@ -1,60 +1,61 @@
-# JARVIS AI — Competition Build (Render + Windows Companion)
+# JARVIS AI — Groq-only Personal Workspace
 
-JARVIS is a browser-based AI workspace built with FastAPI, Gemini, a Windows companion, and a local approval workflow. The hosted service plans tasks; a paired companion on your computer carries out only predefined actions. It connects outward to the hosted service over HTTPS/WSS and does not open a listening port on your computer.
+JARVIS is a private browser-based AI workspace powered **exclusively by GroqCloud**. It combines a FastAPI service, a responsive assistant dashboard, spreadsheet analysis, a workspace file manager, system monitoring, an audit trail, and an optional Windows companion with approval-based desktop controls.
 
-## What's in this build
+## What's included
 
-### AI task planning
+### Groq AI assistant
+- Groq Chat Completions API is the only language-model provider. There are no other AI SDKs, provider keys, or provider fallbacks in this project.
+- Default fast model: `openai/gpt-oss-20b`.
+- Configurable Groq-only fallback chain: `openai/gpt-oss-120b` and `qwen/qwen3.8-27b` by default.
+- Short connect/read timeouts, ordered fallback rotation, clear HTTP error messages, and per-request model/latency reporting.
+- Conversation context is sent to Groq from the active conversation (up to 16 previous messages). The browser stores the local conversation list in its own local storage.
+- JSON task planning is validated server-side before any desktop plan reaches the companion.
+- Authenticated **Test Groq connection** diagnostic in Cloud monitor.
 
-- Gemini-powered chat and natural-language task planning.
-- Up to five ordered steps can be proposed for a computer task.
-- Every step is individually reviewed in the browser and separately approved in the visible companion terminal.
-- The AI may only propose actions in the strict server-side allowlist. Model output is validated again by the API before it reaches the companion.
+### Upgraded assistant interface
+- Premium responsive dashboard with dark/light themes and compact mobile layout.
+- Local conversation history with search, new conversation, clear conversation, and Markdown export.
+- Copy response, browser text-to-speech, and speech-to-text input where supported.
+- Keyboard shortcuts: `Ctrl/Cmd + K` focuses the composer; `Enter` sends; `Shift + Enter` adds a line.
+- Provider badge, configured model display, response model and latency metadata.
 
-### Approved local computer actions
-
-- Open Calculator, Notepad, or File Explorer.
-- Open a validated public HTTP/HTTPS URL in the default browser.
-- Read basic OS, CPU, RAM, and disk information.
-- Type up to 300 single-line ASCII characters into an open Notepad window (the companion explicitly focuses that window after local approval).
-- Send a small allowlist of low-risk keys/shortcuts to a selected Notepad, Calculator, or browser window: Enter, Tab, Escape, arrows, F5, Ctrl+L, Ctrl+T, and Alt+Tab.
-- Move the pointer or send one left-click at a specified screen coordinate.
-- List visible window titles; focus, minimize, or restore a selected window.
-
-Mouse, keyboard, and window actions are deliberately bounded. The companion never runs AI-generated shell commands, PowerShell, scripts, or arbitrary Python. It does not provide unrestricted remote desktop, arbitrary file access, deletion, unattended clicking, or automatic purchasing/account actions. Always check the active window and local terminal prompt before approving a keyboard or mouse action. PyAutoGUI's failsafe is enabled; moving the pointer to any corner of the primary monitor aborts an automation call.
-
-### Data analysis
-
+### Data studio and workspace
 - CSV, XLSX, and XLS uploads up to 15 MB.
-- Row/column counts, missing values, duplicate-row checks, numeric statistics, preview, and potential IQR outlier flags.
-- Distribution charts for numeric fields, or common-value charts for non-numeric columns when appropriate.
+- Row/column counts, missing-value checks, duplicates, numeric summary, IQR outlier insights, preview, and simple charts.
 - Downloadable JSON analysis report.
-- Optional Gemini commentary. This is opt-in and sends only aggregate statistics, column labels, and data-quality counts to Gemini; the original spreadsheet rows are not sent for the AI commentary.
+- Optional Groq commentary sends aggregate statistics and column labels only; it does not send the original spreadsheet rows.
+- Workspace file creation, text preview, and download.
 
-### Security, reliability, and usability
+### Windows companion
+- One-time 8-digit pairing code with five-minute expiry, per-source throttling, hashed device tokens, and device revocation.
+- Outbound HTTPS/WSS connection; it does not open a listening port on your computer.
+- Every computer command needs approval in the browser and a second approval in the visible companion terminal.
+- Supported actions: open Calculator, Notepad, or File Explorer; open validated public URLs; read PC system information; type short single-line ASCII text into Notepad; send a small allowlist of safe keys; move the pointer or make one left click; list/focus/minimize/restore windows.
+- The companion never executes AI-generated shell commands, PowerShell, scripts, or arbitrary Python. It does not provide unrestricted remote desktop, arbitrary file access, deletion, unattended clicking, or automatic purchases/account actions.
+- PyAutoGUI failsafe is enabled; moving the pointer to a primary-monitor corner aborts an automation call.
 
+### Security and operations
 - Password-protected owner session with eight-hour expiry and login throttling.
-- One-time 8-digit pairing code, five-minute expiry, per-source throttling, hashed companion tokens, and device revocation.
-- Browser approval plus local companion approval for each computer action.
-- Server-side action validation, security response headers, and bounded input sizes.
-- Audit history for sign-ins, device pairing/revocation, companion connections, computer action results, workspace file creation, and spreadsheet analysis. Secrets and uploaded row contents are not logged.
-- Companion heartbeat, ping/pong, and exponential reconnect backoff with jitter.
-- Dashboard panels for Assistant, My computer, Data analysis, My files, Cloud monitor, and Activity & security.
+- Strict server-side action validation, bounded inputs, security response headers, and audit history.
+- Companion heartbeat and exponential reconnect backoff with jitter.
+- Cloud monitor reports server CPU, RAM, disk, host, and operating system.
+- Activity & security shows sign-ins, pairing/revocation, companion state, file creation, and analysis events.
 
-## 1. Deploy the updated project to Render
+## 1. Configure Groq
 
-If you already deployed an earlier JARVIS version, commit and push **all updated project files** to the same GitHub repository. Render will redeploy the updated code. If this is a new deployment, push the contents of this project folder to a private GitHub repository and create a Render Blueprint from `render.yaml`.
+Create a Groq API key at <https://console.groq.com/keys>. In Render, open **jarvis-ai → Environment** and set:
 
-Configure these environment variables in Render. For an existing service, open **Render → jarvis-ai → Environment** and manually change the two Gemini model variables to the exact values below; an existing dashboard value can continue overriding the values in `render.yaml` until it is updated.
-
-| Variable | Value |
+| Key | Value |
 |---|---|
-| `JARVIS_ADMIN_PASSWORD` | Unique password, at least 12 characters |
-| `JARVIS_SECRET_KEY` | Random secret, at least 32 characters |
-| `GEMINI_API_KEY` | Your Gemini API key |
-| `GEMINI_MODEL_NAME` | Model available to your Gemini account; default `gemini-3.5-flash-lite` (fast, lightweight) |
-| `GEMINI_FALLBACK_MODELS` | Optional. Comma-separated backup models used when the main model is overloaded; default `gemini-3.1-flash-lite,gemini-3.8-flash` |
-| `OPENWEATHER_API_KEY` | Optional; only needed for weather |
+| `GROQ_API_KEY` | Your private Groq API key |
+| `GROQ_MODEL_NAME` | `openai/gpt-oss-20b` |
+| `GROQ_FALLBACK_MODELS` | `openai/gpt-oss-120b,qwen/qwen3.8-27b` |
+| `JARVIS_ADMIN_PASSWORD` | Unique password of at least 12 characters |
+| `JARVIS_SECRET_KEY` | Random secret of at least 32 characters |
+| `OPENWEATHER_API_KEY` | Optional; only required for live weather lookups |
+
+Model IDs and availability can vary by Groq account, plan, or deprecation. Check Groq's current [supported models](https://console.groq.com/docs/models) and [deprecation notices](https://console.groq.com/docs/deprecations) before changing the model chain. The primary model is tried first. Backups are tried only when a preceding request fails, so fallback is not a parallel request and can add delay during provider outages.
 
 Generate a secret locally in PowerShell:
 
@@ -62,88 +63,55 @@ Generate a secret locally in PowerShell:
 py -c "import secrets; print(secrets.token_urlsafe(48))"
 ```
 
-Never commit `.env`, a companion `config.json`, device tokens, or API keys to GitHub. If a key has ever been pasted into a public or shared source file, revoke it and create a replacement.
+Never commit `.env`, API keys, companion config files, or device tokens to GitHub. If a key has been exposed, revoke it and create a replacement.
 
-## 2. Pair the Windows computer
+## 2. Deploy to Render
 
-1. Open the Render HTTPS URL and sign in with `JARVIS_ADMIN_PASSWORD`.
-2. Open **My computer** and select **Generate pairing code**.
-3. On your Windows PC, extract this project and open its `companion` folder.
-4. Double-click `PAIR_COMPANION.bat`, enter the Render URL, the eight-digit one-time code, and a device name.
-5. Double-click `START_COMPANION.bat` and keep its terminal window open.
-6. Return to JARVIS → My computer and press **Refresh**. The device should appear as online.
+1. Extract this project ZIP.
+2. Push the **contents** of this project folder to your GitHub repository.
+3. If an older version is already deployed, replace all repository files with this build and commit the changes.
+4. In Render, confirm the service uses `render.yaml` or update the existing environment variables manually.
+5. Save environment changes and deploy the latest commit.
+6. Open `/api/health`. A configured deployment should show `ai_provider: "Groq"`, a non-empty `ai_models` list, and `auth_configured: true`.
+7. Sign in and open **Cloud monitor → Test Groq connection** to check the actual API key/model request.
 
-Python 3.10+ is required on Windows. The batch files install companion packages, including PyAutoGUI and PyGetWindow. If Python is not installed, install it from the official Python website and enable the Python Launcher.
+The Render Blueprint uses the free plan by default. A free service can spin down after inactivity, causing a cold-start delay before the first request. Model timeouts do not remove that hosting delay. An always-on plan is needed to avoid free-instance spin-down.
 
-The local token is saved under `%APPDATA%\JARVISCompanion\config.json`. Do not share that file. The pairing script attempts to restrict the token folder to the signed-in Windows account using Windows ACLs.
+## 3. Pair your Windows computer
 
-## 3. Try a multi-step task
+1. Open the deployed JARVIS URL and sign in.
+2. Open **My computer** and click **Generate pairing code**.
+3. Extract the project on your Windows PC and open its `companion` folder.
+4. Run `PAIR_COMPANION.bat`, enter the Render URL, the one-time code, and a device name.
+5. Run `START_COMPANION.bat` and keep the terminal open.
+6. Return to JARVIS → My computer and refresh the device list.
 
-With the companion online, send JARVIS a specific request such as:
+Python 3.10+ is required. The batch files install companion dependencies. The local token is saved under `%APPDATA%\JARVISCompanion\config.json`; do not share that file.
 
-> Open Notepad and type Hello from JARVIS.
-
-If Gemini returns a safe plan, JARVIS shows its ordered steps. Review and approve the first step in the browser. Then review it again in the companion terminal. A successful step unlocks the next step. If a step is declined or fails, later steps remain locked.
-
-For a competition demo, a useful sequence is: pair the PC → ask JARVIS to open Notepad → type a short harmless sentence → request PC status → upload a sample spreadsheet → show charts and the downloadable report → open the activity log.
-
-## 4. Data-analysis privacy
-
-Spreadsheet processing happens in the hosted JARVIS service. Avoid uploading confidential or personal data to a competition demo. The optional Gemini analysis checkbox is off by default. When enabled, JARVIS sends only aggregate statistics, column names, and quality counts—not the uploaded records—to Gemini for a written commentary. Check your Gemini account's data handling terms before using real sensitive datasets.
-
-## 5. Render storage and availability
-
-The device registry and audit log are stored in the JARVIS workspace. Render's ordinary service filesystem is ephemeral, so a restart/redeploy can erase paired-device registrations and audit history. A supported persistent disk can be mounted and selected with `JARVIS_PERSISTENT_DIR` (for example `/var/data`). Render plan features and limits can change; confirm current availability in your Render dashboard. If the device token is no longer recognised after a restart, pair the computer again.
-
-The companion sends a small heartbeat every 25 seconds and reconnects with increasing delays if the network or service disconnects. The website may still be unavailable while a free Render instance is waking from inactivity.
-
-## 6. Local development
+## 4. Local development
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
-# Edit .env with your JARVIS_ADMIN_PASSWORD, JARVIS_SECRET_KEY and optional API keys.
+# Edit .env with the Groq key and JARVIS owner secrets.
 uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Open `http://127.0.0.1:8000`. Pairing for a local test can use that URL and the companion accepts HTTP only for `localhost`/`127.0.0.1`. Public use must use HTTPS/WSS.
+Open <http://127.0.0.1:8000>. For local pairing, the companion accepts HTTP only for `localhost` / `127.0.0.1`. Public use must use HTTPS/WSS.
 
-## Security boundaries and known limitations
+Run automated tests:
 
-- This is an approval-based productivity assistant, not unrestricted computer control.
-- It does not execute arbitrary terminal commands or AI-written code.
-- Mouse coordinates refer to the local primary-screen resolution; the companion rejects out-of-bounds clicks.
-- Text entry in this version is single-line ASCII and only targets an open Notepad window. Keyboard shortcuts target a selected Notepad, Calculator, or browser window; Alt+Tab is global.
-- The key allowlist intentionally excludes destructive shortcuts and arbitrary key sequences.
-- Window management currently targets Windows desktop windows.
-- The companion terminal must remain open; there is no hidden background service.
-- Pairing registry and audit history are in-memory/persistent only according to the configured workspace disk. Free Render filesystems can lose them.
-- Gemini errors are written to Render application logs with the model name and sanitized provider error (the API key is redacted). Temporary errors (503 "high demand", 500, 504, timeouts) immediately move to the next configured model. SDK-level retries are disabled so hidden exponential backoff does not hold the chat request for a long time; each model gets one short attempt. A bad API key or an unknown model name fails immediately with a specific message in the chat. `/api/health` shows the model order in `ai_models`.
-
-This package has been syntax-checked and locally API-tested. It has not been deployed to your Render account or validated on your particular Windows PC. Test it with non-sensitive sample data first.
-
-## Project layout
-
-```text
-JARVIS/
-├── app/main.py
-├── static/
-│   ├── index.html
-│   ├── style.css
-│   └── app.js
-├── companion/
-│   ├── companion.py
-│   ├── requirements.txt
-│   ├── PAIR_COMPANION.bat
-│   └── START_COMPANION.bat
-├── tests/test_safety.py
-├── workspace/.gitkeep
-├── render.yaml
-├── runtime.txt
-├── requirements.txt
-├── .env.example
-├── .gitignore
-└── README.md
+```powershell
+py -m unittest discover -s tests -v
 ```
+
+## 5. Storage and privacy notes
+
+- Conversation history is stored in the browser's local storage on the device and browser where you use JARVIS. Clearing browser storage removes that local history. Use Export to save a Markdown copy.
+- Workspace files, paired-device registry, and audit history are stored under `workspace` by default.
+- Render's ordinary service filesystem is ephemeral. A restart/redeploy may erase device registrations, workspace files, and audit history. Configure a supported persistent disk and `JARVIS_PERSISTENT_DIR` (for example `/var/data`) to persist them.
+- Spreadsheet processing happens on the hosted JARVIS service. For AI commentary, only aggregate statistics and column names are sent to Groq; original data rows are not included.
+- The Windows companion terminal must remain open. There is no hidden background service.
+- JARVIS is an approval-based productivity assistant, not unrestricted remote access. Inspect every requested computer action and approve only actions you intend to run.

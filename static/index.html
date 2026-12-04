@@ -1,116 +1,133 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#080d17">
-  <title>JARVIS AI — Personal workspace</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#080e19">
+  <meta name="description" content="JARVIS private AI workspace powered entirely by Groq.">
+  <title>JARVIS — Personal AI Workspace</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <div id="loginScreen" class="login-screen">
+  <div class="login-glow"></div>
   <form id="loginForm" class="login-card">
-    <div class="brand-mark login-mark">J</div>
-    <span class="eyebrow">PRIVATE AI WORKSPACE</span>
+    <div class="brand-mark login-mark">J<span></span></div>
+    <span class="eyebrow">PRIVATE INTELLIGENCE SYSTEM</span>
     <h1>Welcome back.</h1>
-    <p>Sign in to access your JARVIS assistant and paired computer.</p>
-    <label for="loginPassword">JARVIS password</label>
-    <input id="loginPassword" type="password" autocomplete="current-password" required maxlength="512" placeholder="Enter your password">
-    <button class="primary login-button" type="submit">Sign in</button>
+    <p>Your personal workspace is ready when you are. Sign in to continue.</p>
+    <label for="loginPassword">Workspace password</label>
+    <div class="password-wrap"><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="512" placeholder="Enter your password"><span class="lock-icon">⌑</span></div>
+    <button class="primary login-button" type="submit"><span>Unlock workspace</span><b>↗</b></button>
     <div id="loginError" class="error-text" role="alert"></div>
-    <small>Owner authentication must be configured in your hosting environment.</small>
+    <div class="login-foot"><span class="secure-dot"></span><span>Protected owner session · 8 hour expiry</span></div>
   </form>
 </div>
 
 <div class="app-shell" id="appShell" hidden>
   <aside class="sidebar">
-    <div class="brand"><div class="brand-mark">J</div><div><b>JARVIS</b><small>PERSONAL AI</small></div></div>
-    <button class="new-chat" id="newChat">＋ New conversation</button>
+    <div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div>
+    <button class="new-chat" id="newChat"><span>＋</span> New conversation <kbd>⌘ K</kbd></button>
+    <div class="history-head"><span class="side-label">RECENT CONVERSATIONS</span><span class="history-count" id="historyCount">0</span></div>
+    <input id="historySearch" class="history-search" type="search" placeholder="Search history…" aria-label="Search conversations">
+    <div id="historyList" class="history-list"><div class="history-empty">Your conversations will appear here.</div></div>
+    <div class="sidebar-divider"></div>
     <div class="side-label">WORKSPACE</div>
-    <button class="nav active" data-panel="chat">✧ <span>Assistant</span></button>
-    <button class="nav" data-panel="companion">⌘ <span>My computer</span></button>
-    <button class="nav" data-panel="analysis">▥ <span>Data analysis</span></button>
-    <button class="nav" data-panel="files">▣ <span>My files</span></button>
-    <button class="nav" data-panel="system">⌁ <span>Cloud monitor</span></button>
-    <button class="nav" data-panel="activity">◷ <span>Activity & security</span></button>
-    <div class="side-bottom"><div class="status-dot"></div><span id="connection">Private session</span><button id="logoutBtn" class="logout-btn" title="Sign out">Sign out</button></div>
+    <nav class="nav-list">
+      <button class="nav active" data-panel="chat"><span class="nav-icon">✧</span><span>Assistant</span><kbd>1</kbd></button>
+      <button class="nav" data-panel="companion"><span class="nav-icon">⌘</span><span>My computer</span></button>
+      <button class="nav" data-panel="analysis"><span class="nav-icon">▥</span><span>Data studio</span></button>
+      <button class="nav" data-panel="files"><span class="nav-icon">▤</span><span>My files</span></button>
+      <button class="nav" data-panel="system"><span class="nav-icon">⌁</span><span>Cloud monitor</span></button>
+      <button class="nav" data-panel="activity"><span class="nav-icon">◷</span><span>Activity & security</span></button>
+    </nav>
+    <div class="sidebar-spacer"></div>
+    <div class="provider-card"><div class="provider-top"><span class="provider-led" id="providerLed"></span><b id="providerStatus">Checking provider</b><span class="provider-chip">AI</span></div><div class="provider-name">Groq Cloud</div><div class="provider-model" id="sidebarModel">Model status loading…</div></div>
+    <div class="side-bottom"><div class="profile-avatar">J</div><div class="profile-copy"><b>Workspace owner</b><small id="connection">Private session</small></div><button id="logoutBtn" class="icon-plain" title="Sign out" aria-label="Sign out">↗</button></div>
   </aside>
 
   <main class="main">
-    <header>
-      <div><span class="eyebrow">YOUR PERSONAL AI</span><h1 id="pageTitle">How can I help?</h1></div>
-      <div class="header-right"><span class="online"><i></i> PRIVATE SESSION</span><div class="avatar">J</div></div>
+    <header class="topbar">
+      <div class="topbar-title"><span class="eyebrow" id="breadcrumb">WORKSPACE / ASSISTANT</span><h1 id="pageTitle">How can I help?</h1></div>
+      <div class="topbar-actions">
+        <div class="connection-pill"><i></i><span>PRIVATE SESSION</span></div>
+        <div class="ai-pill" id="aiProviderBadge"><span class="provider-mini-led"></span> GROQ <span class="pill-divider"></span><small id="headerModel">Connecting…</small></div>
+        <button id="themeToggle" class="top-icon" title="Toggle theme" aria-label="Toggle theme">◐</button>
+        <button id="clearChatBtn" class="top-icon" title="Clear conversation" aria-label="Clear conversation">⌫</button><button id="exportChat" class="top-icon" title="Export conversation" aria-label="Export conversation">⇩</button>
+      </div>
     </header>
 
     <section class="panel active" id="chatPanel">
       <div class="welcome" id="welcome">
-        <div class="orb"><div class="orb-core"></div></div>
-        <h2>At your service.</h2>
-        <p>Ask questions, analyze information, or plan approved tasks on your paired computer.</p>
+        <div class="welcome-kicker"><span class="pulse-ring"></span> JARVIS SYSTEM ONLINE</div>
+        <div class="hero-orb"><div class="orb-ring ring-one"></div><div class="orb-ring ring-two"></div><div class="orb-core">J</div></div>
+        <h2>Intelligence, at your command.</h2>
+        <p>Ask anything, build ideas, analyze information, or plan safe tasks for your connected computer.</p>
         <div class="suggestions">
-          <button data-prompt="Explain how machine learning works with a simple example.">✧ Explain a concept</button>
-          <button data-prompt="Open Calculator on my computer.">⌘ Open Calculator</button>
-          <button data-prompt="Plan a task: open Notepad and type Hello from JARVIS.">▤ Make a multi-step plan</button>
-          <button data-prompt="Help me plan a Python data science project.">⌁ Plan a project</button>
+          <button data-prompt="Explain a difficult concept with a simple analogy and an example."><span class="suggestion-icon">✧</span><span><b>Learn something</b><small>Break down complex topics</small></span><i>↗</i></button>
+          <button data-prompt="Help me create a practical Python project roadmap with milestones."><span class="suggestion-icon">⌘</span><span><b>Build a project</b><small>Plan and organize your work</small></span><i>↗</i></button>
+          <button data-prompt="Give me a concise checklist to improve my productivity today."><span class="suggestion-icon">☷</span><span><b>Get organized</b><small>Turn goals into action</small></span><i>↗</i></button>
+          <button data-prompt="Open Notepad and type: Hello from JARVIS."><span class="suggestion-icon">▣</span><span><b>Control my PC</b><small>Use approved desktop actions</small></span><i>↗</i></button>
         </div>
       </div>
       <div class="messages" id="messages" aria-live="polite"></div>
-      <div class="composer-wrap">
-        <form id="chatForm" class="composer"><textarea id="message" rows="1" placeholder="Message JARVIS…" required maxlength="8000"></textarea><button type="button" id="voiceBtn" class="icon-btn" title="Voice input">♩</button><button class="send" type="submit" aria-label="Send message">↑</button></form>
-        <div class="disclaimer">JARVIS proposes actions; each step needs browser approval and a second approval on your computer.</div>
+      <div class="composer-area">
+        <form id="chatForm" class="composer">
+          <textarea id="message" rows="1" placeholder="Message JARVIS…" required maxlength="8000" aria-label="Message JARVIS"></textarea>
+          <div class="composer-tools"><div class="composer-hint"><span>↵</span> Enter to send <span>·</span> Shift + Enter for new line</div><div class="composer-buttons"><button type="button" id="voiceBtn" class="composer-icon" title="Voice input" aria-label="Voice input">◖</button><button id="sendButton" class="send" type="submit" aria-label="Send message">↑</button></div></div>
+        </form>
+        <div class="composer-foot"><span>Groq-powered · Your chat history stays in this browser</span><span>Actions always require your approval</span></div>
       </div>
     </section>
 
     <section class="panel" id="companionPanel">
-      <div class="tool-card">
-        <div class="tool-icon">⌘</div><h2>Connect your computer</h2>
-        <p>The Windows companion creates an outbound encrypted connection. No router port or public remote-desktop port is required.</p>
-        <div class="security-note"><b>Two approvals are required.</b> Review each request in this browser, then approve it again in the visible companion terminal. Actions are allowlisted and one-at-a-time.</div>
-        <div class="pair-row"><button id="startPairing" class="primary">Generate pairing code</button><div id="pairCode" class="pair-code" aria-live="polite">No code yet</div></div>
-        <p class="small-note">The one-time code expires in five minutes. On Windows, extract the project, open <code>companion</code>, run <code>PAIR_COMPANION.bat</code>, then <code>START_COMPANION.bat</code>.</p>
-        <div class="device-header"><h3>Paired devices</h3><button id="refreshDevices" class="secondary">Refresh</button></div>
-        <div id="deviceList" class="device-list">No devices loaded.</div>
-        <div class="device-header"><h3>Approved computer actions</h3><span class="small-note">No shell / script execution</span></div>
+      <div class="page-intro"><div><span class="eyebrow">CONNECTED DEVICE</span><h2>Your computer, securely connected.</h2><p>Pair your Windows PC to request bounded desktop actions with two-step approval.</p></div><div class="intro-icon">⌘</div></div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">DEVICE MANAGEMENT</span><h3>Connect a computer</h3></div><span class="subtle-chip">ENCRYPTED OUTBOUND LINK</span></div>
+        <div class="security-note"><b>Two approvals are required.</b> Review every request here, then approve it again in the visible companion terminal. JARVIS does not run arbitrary shell commands, scripts, or unrestricted desktop control.</div>
+        <div class="pair-row"><button id="startPairing" class="primary">Generate pairing code <span>↗</span></button><div id="pairCode" class="pair-code">No code generated</div></div>
+        <p class="small-note">Code expires in five minutes and can be used once. On Windows, run <code>companion/PAIR_COMPANION.bat</code>, then <code>START_COMPANION.bat</code>.</p>
+        <div class="device-header"><h3>Paired devices</h3><button id="refreshDevices" class="secondary">↻ Refresh</button></div><div id="deviceList" class="device-list">No devices loaded.</div>
+      </div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">SAFE DESKTOP CONTROL</span><h3>Approved computer actions</h3></div><span class="subtle-chip">ALLOWLIST ONLY</span></div>
         <label for="deviceSelect">Target computer</label><select id="deviceSelect"><option value="">No paired computer</option></select>
         <div class="action-grid">
-          <button class="action-card" data-action="open_app" data-app="calculator">▣<b>Open Calculator</b><small>Launch calculator</small></button>
-          <button class="action-card" data-action="open_app" data-app="notepad">▤<b>Open Notepad</b><small>Launch text editor</small></button>
-          <button class="action-card" data-action="open_app" data-app="file_manager">▧<b>Open File Explorer</b><small>Open your home folder</small></button>
-          <button class="action-card" data-action="system_info">⌁<b>Read PC status</b><small>CPU, RAM and disk usage</small></button>
-          <button class="action-card" data-action="window_list">▦<b>List open windows</b><small>Read visible window titles</small></button>
+          <button class="action-card" data-action="open_app" data-app="calculator"><span>▦</span><b>Open Calculator</b><small>Launch calculator</small></button>
+          <button class="action-card" data-action="open_app" data-app="notepad"><span>▤</span><b>Open Notepad</b><small>Launch text editor</small></button>
+          <button class="action-card" data-action="open_app" data-app="file_manager"><span>▧</span><b>Open File Explorer</b><small>Open your home folder</small></button>
+          <button class="action-card" data-action="system_info"><span>⌁</span><b>Read PC status</b><small>CPU, RAM and disk usage</small></button>
+          <button class="action-card" data-action="window_list"><span>▦</span><b>List open windows</b><small>Read visible window titles</small></button>
         </div>
-
-        <div class="control-section">
-          <h3>Keyboard and text</h3>
-          <div class="control-row"><input id="typeText" maxlength="300" placeholder="Text to type into an open Notepad window"><button id="typeTextBtn" class="primary">Type text</button></div>
-          <div class="control-row"><select id="safeKey"><option value="ENTER">Enter</option><option value="TAB">Tab</option><option value="ESC">Escape</option><option value="UP">Arrow up</option><option value="DOWN">Arrow down</option><option value="LEFT">Arrow left</option><option value="RIGHT">Arrow right</option><option value="F5">F5 / Refresh</option><option value="CTRL+L">Ctrl + L</option><option value="CTRL+T">Ctrl + T</option><option value="ALT+TAB">Alt + Tab</option></select><select id="keyTargetApp"><option value="notepad">Notepad</option><option value="calculator">Calculator</option><option value="browser">Web browser</option></select><button id="pressKeyBtn" class="secondary">Press approved key</button></div>
-          <p class="small-note">Text entry is limited to an open Notepad window. Key actions target a selected app window where possible; Alt + Tab is the only global shortcut.</p>
-        </div>
-
-        <div class="control-section">
-          <h3>Mouse and windows</h3>
-          <div class="control-row coordinate-row"><input id="mouseX" type="number" min="0" max="10000" placeholder="X coordinate"><input id="mouseY" type="number" min="0" max="10000" placeholder="Y coordinate"><button id="moveMouseBtn" class="secondary">Move</button><button id="clickMouseBtn" class="primary">One left-click</button></div>
-          <div class="control-row"><select id="windowSelect"><option value="">List windows first</option></select><button id="focusWindowBtn" class="secondary">Focus</button><button id="minimizeWindowBtn" class="secondary">Minimize</button><button id="restoreWindowBtn" class="secondary">Restore</button></div>
-          <p class="small-note">Mouse coordinates are local primary-screen pixels. Only one left-click is supported. Avoid clicking confirmation, payment, deletion, or security-sensitive controls.</p>
-        </div>
-        <div class="open-url-row"><input id="computerUrl" type="url" placeholder="https://example.com"><button id="openComputerUrl" class="primary">Open website on PC</button></div>
-        <div id="companionResult" class="result-box" aria-live="polite">Pair a computer and start the companion to enable these controls.</div>
+        <div class="control-section"><h3>Keyboard and text</h3><div class="control-row"><input id="typeText" maxlength="300" placeholder="Text to type into an open Notepad window"><button id="typeTextBtn" class="primary">Type text</button></div><div class="control-row"><select id="safeKey"><option value="ENTER">Enter</option><option value="TAB">Tab</option><option value="ESC">Escape</option><option value="UP">Arrow up</option><option value="DOWN">Arrow down</option><option value="LEFT">Arrow left</option><option value="RIGHT">Arrow right</option><option value="F5">F5 / Refresh</option><option value="CTRL+L">Ctrl + L</option><option value="CTRL+T">Ctrl + T</option><option value="ALT+TAB">Alt + Tab</option></select><select id="keyTargetApp"><option value="notepad">Notepad</option><option value="calculator">Calculator</option><option value="browser">Web browser</option></select><button id="pressKeyBtn" class="secondary">Press approved key</button></div><p class="small-note">Text entry is restricted to Notepad. Keyboard shortcuts use the selected application except Alt + Tab.</p></div>
+        <div class="control-section"><h3>Mouse and windows</h3><div class="control-row coordinate-row"><input id="mouseX" type="number" min="0" max="10000" placeholder="X coordinate"><input id="mouseY" type="number" min="0" max="10000" placeholder="Y coordinate"><button id="moveMouseBtn" class="secondary">Move pointer</button><button id="clickMouseBtn" class="primary">One left-click</button></div><div class="control-row"><select id="windowSelect"><option value="">List windows first</option></select><button id="focusWindowBtn" class="secondary">Focus</button><button id="minimizeWindowBtn" class="secondary">Minimize</button><button id="restoreWindowBtn" class="secondary">Restore</button></div><p class="small-note">Avoid clicking payment, deletion, confirmation, or security-sensitive controls.</p></div>
+        <div class="open-url-row"><input id="computerUrl" type="url" placeholder="https://example.com"><button id="openComputerUrl" class="primary">Open website on PC ↗</button></div><div id="companionResult" class="result-box" aria-live="polite">Pair a computer and start the companion to enable these controls.</div>
       </div>
     </section>
 
     <section class="panel" id="analysisPanel">
-      <div class="tool-card">
-        <div class="tool-icon">▥</div><h2>Data analysis studio</h2>
-        <p>Upload a CSV or Excel file to inspect data quality, descriptive statistics, potential outliers, and distributions.</p>
-        <label class="upload-zone" for="dataFile"><span>＋</span><b>Choose a CSV or Excel file</b><small>CSV, XLSX or XLS · Maximum 15 MB</small><input type="file" id="dataFile" accept=".csv,.xlsx,.xls"></label>
-        <label class="ai-optin"><input id="aiInsightsOptIn" type="checkbox"> Generate an AI commentary using aggregate statistics only. Column names and summary statistics are sent to Gemini; original spreadsheet rows are not.</label>
-        <div id="analysisResult"></div>
+      <div class="page-intro"><div><span class="eyebrow">INSIGHTS & REPORTING</span><h2>Make your data make sense.</h2><p>Inspect spreadsheets, identify data-quality issues, and export a structured analysis.</p></div><div class="intro-icon">▥</div></div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">DATA STUDIO</span><h3>Upload a dataset</h3></div><span class="subtle-chip">CSV / EXCEL · 15 MB MAX</span></div>
+        <label class="upload-zone" for="dataFile"><span class="upload-plus">＋</span><b>Choose a CSV or Excel file</b><small>Drop your file here or browse your computer · CSV, XLSX, XLS</small><input type="file" id="dataFile" accept=".csv,.xlsx,.xls"></label>
+        <label class="ai-optin"><input id="aiInsightsOptIn" type="checkbox"><span><b>Add Groq AI commentary</b><small>Only column labels and aggregate statistics are shared. Original spreadsheet rows are not sent to Groq.</small></span></label><div id="analysisResult"></div>
       </div>
     </section>
 
-    <section class="panel" id="filesPanel"><div class="tool-card"><div class="tool-icon">▣</div><h2>JARVIS workspace</h2><p>Files created here stay in the server workspace, not your personal computer.</p><div class="file-create"><input id="fileName" placeholder="example.txt"><input id="fileContent" placeholder="File contents"><button id="createFile" class="primary">Create file</button></div><div id="fileList" class="file-list"></div></div></section>
-    <section class="panel" id="systemPanel"><div class="tool-card"><div class="tool-icon">⌁</div><h2>Cloud monitor</h2><p>This panel reports the Render server, not your Windows computer. Use My computer to request PC status.</p><div id="systemGrid" class="system-grid"></div><button id="refreshSystem" class="primary">Refresh cloud status</button></div></section>
-    <section class="panel" id="activityPanel"><div class="tool-card"><div class="tool-icon">◷</div><h2>Activity and security log</h2><p>Recent sign-ins, device connections, pairing changes, spreadsheet analysis, and computer-action outcomes. Secrets and spreadsheet rows are not recorded.</p><div class="device-header"><h3>Recent events</h3><button id="refreshAudit" class="secondary">Refresh log</button></div><div id="auditList" class="audit-list">Loading activity…</div></div></section>
+    <section class="panel" id="filesPanel">
+      <div class="page-intro"><div><span class="eyebrow">PRIVATE STORAGE</span><h2>Your workspace files.</h2><p>Create notes and text files in your JARVIS server workspace, then preview or download them.</p></div><div class="intro-icon">▤</div></div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">FILE MANAGER</span><h3>Create a workspace file</h3></div><span class="subtle-chip">SERVER WORKSPACE</span></div><div class="file-create"><input id="fileName" placeholder="example.txt" aria-label="File name"><input id="fileContent" placeholder="Write a short note…" aria-label="File content"><button id="createFile" class="primary">＋ Create</button></div><div class="device-header"><h3>Saved files</h3><button id="refreshFiles" class="secondary">↻ Refresh</button></div><div id="fileList" class="file-list"></div><div id="filePreview" class="file-preview" hidden></div></div>
+    </section>
+
+    <section class="panel" id="systemPanel">
+      <div class="page-intro"><div><span class="eyebrow">SERVICE TELEMETRY</span><h2>Cloud monitor.</h2><p>Live diagnostics for your hosted JARVIS server and configured Groq model chain.</p></div><div class="intro-icon">⌁</div></div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">AI PROVIDER</span><h3>Groq connectivity</h3></div><span class="subtle-chip">GROQ ONLY</span></div><div class="provider-diagnostics"><div><span class="diag-led" id="groqDiagLed"></span><b id="groqDiagTitle">Connection not tested</b><small id="groqDiagText">Run a short authenticated request to verify your API key and selected model.</small></div><button id="groqCheckBtn" class="primary">Test Groq connection ↗</button></div><div id="groqStatusResult" class="result-box compact-result" aria-live="polite">No diagnostic has been run yet.</div><div class="device-header"><h3>Server resources</h3><button id="refreshSystem" class="secondary">↻ Refresh</button></div><div id="systemGrid" class="system-grid"></div></div>
+    </section>
+
+    <section class="panel" id="activityPanel">
+      <div class="page-intro"><div><span class="eyebrow">AUDIT TRAIL</span><h2>Activity & security.</h2><p>Review sign-ins, device pairing, connections, analysis activity, and computer action outcomes.</p></div><div class="intro-icon">◷</div></div>
+      <div class="tool-card"><div class="device-header"><h3>Recent events</h3><button id="refreshAudit" class="secondary">↻ Refresh log</button></div><div id="auditList" class="audit-list">Loading activity…</div></div>
+    </section>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </main>
 </div>
 <script src="/static/app.js"></script>
-</body></html>
+</body>
+</html>
