@@ -52,7 +52,7 @@ Configure these environment variables in Render:
 | `JARVIS_ADMIN_PASSWORD` | Unique password, at least 12 characters |
 | `JARVIS_SECRET_KEY` | Random secret, at least 32 characters |
 | `GEMINI_API_KEY` | Your Gemini API key |
-| `GEMINI_MODEL_NAME` | Model available to your Gemini account; default `gemini-2.5-flash` |
+| `GEMINI_MODEL_NAME` | Model available to your Gemini account; default `gemini-3.8-flash` |
 | `OPENWEATHER_API_KEY` | Optional; only needed for weather |
 
 Generate a secret locally in PowerShell:
@@ -119,7 +119,9 @@ Open `http://127.0.0.1:8000`. Pairing for a local test can use that URL and the 
 - Window management currently targets Windows desktop windows.
 - The companion terminal must remain open; there is no hidden background service.
 - Pairing registry and audit history are in-memory/persistent only according to the configured workspace disk. Free Render filesystems can lose them.
-- This package has been syntax-checked and locally API-tested. It has not been deployed to your Render account or validated on your particular Windows PC. Test it with non-sensitive sample data first.
+- Gemini planner failures are written to Render application logs with the model name and sanitized provider error (the API key is redacted). The default model is `gemini-3.8-flash`; set `GEMINI_MODEL_NAME` in Render if your account uses a different available model.
+
+This package has been syntax-checked and locally API-tested. It has not been deployed to your Render account or validated on your particular Windows PC. Test it with non-sensitive sample data first.
 
 ## Project layout
 

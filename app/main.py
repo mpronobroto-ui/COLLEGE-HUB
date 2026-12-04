@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import os
 import platform
 import secrets
@@ -44,7 +45,9 @@ PAIR_TTL_SECONDS = 5 * 60
 COMMAND_TIMEOUT_SECONDS = 90
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
-app = FastAPI(title="JARVIS AI", version="3.0.0")
+logger = logging.getLogger("jarvis.ai")
+
+app = FastAPI(title="JARVIS AI", version="3.0.1")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 pair_codes: dict[str, dict[str, Any]] = {}
@@ -327,7 +330,7 @@ def parse_ai_plan(message: str) -> dict[str, Any]:
     instruction = """You are JARVIS, a browser-based AI assistant with a local companion. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). If the request is a normal question, use kind='chat', answer in message, and steps=[]. If the user asks for computer tasks, use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never propose shell commands, scripts, arbitrary file access, deleting data, sending messages, purchases, account changes, payments, security setting changes, or actions outside this list. Never claim tasks have happened. Each step is presented for user approval separately in the browser and must receive a second approval in the companion terminal. For multi-step tasks, order the steps logically. If the user asks for unsupported or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask the user or explain what information is needed. For text entry, only propose type_text when the requested exact text is clear."""
     try:
         response = client.models.generate_content(
-            model=os.getenv("GEMINI_MODEL_NAME", "gemini-2.5-flash"),
+            model=os.getenv("GEMINI_MODEL_NAME", "gemini-3.8-flash"),
             contents=message,
             config={"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 1800},
         )
@@ -348,9 +351,30 @@ def parse_ai_plan(message: str) -> dict[str, Any]:
         return {"kind": "plan", "message": answer, "steps": steps}
     except HTTPException:
         return {"kind": "chat", "message": "I couldn't create a safe action plan from that request. Try making the task more specific, or use the approved controls in My computer."}
-    except Exception:
-        audit_event("ai_planning_error", status="error", detail="Gemini planner request failed")
-        return {"kind": "chat", "message": "JARVIS couldn't reach the AI planner just now. Check the Gemini API key, model name, and network connection."}
+    except Exception as exc:
+        # Log the actionable provider error without exposing the configured API key.
+        error_text = str(exc).replace(os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]")
+        error_text = error_text[:1200]
+        model_name = os.getenv("GEMINI_MODEL_NAME", "gemini-3.8-flash")
+        logger.error(
+            "Gemini planner request failed (model=%s, exception=%s): %s",
+            model_name,
+            type(exc).__name__,
+            error_text,
+        )
+        audit_event(
+            "ai_planning_error",
+            status="error",
+            detail=f"Gemini planner failed: {type(exc).__name__} (model={model_name})",
+        )
+        return {
+            "kind": "chat",
+            "message": (
+                "JARVIS couldn't get a response from Gemini. "
+                "Check Render Logs for the detailed Gemini error, then verify GEMINI_API_KEY "
+                "and GEMINI_MODEL_NAME."
+            ),
+        }
 
 
 @app.middleware("http")
@@ -596,7 +620,7 @@ async def analyze_file(
                 try:
                     ai_response = await asyncio.to_thread(
                         client.models.generate_content,
-                        model=os.getenv("GEMINI_MODEL_NAME", "gemini-2.5-flash"),
+                        model=os.getenv("GEMINI_MODEL_NAME", "gemini-3.8-flash"),
                         contents="Explain the main patterns and data-quality considerations in this aggregate dataset summary. Do not invent causes or claim correlation unless supported. Give 3-5 concise, practical insights. Summary:\n" + json.dumps(aggregate, default=str),
                     )
                     result["ai_insights"] = str(ai_response.text or "No AI summary returned.")[:4000]
