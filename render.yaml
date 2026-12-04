@@ -9,6 +9,8 @@ services:
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
+      - key: FASTAPI_OTEL_AUTO_CONFIGURE
+        value: "false"
       - key: JARVIS_ADMIN_PASSWORD
         sync: false
       - key: JARVIS_SECRET_KEY

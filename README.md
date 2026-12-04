@@ -49,6 +49,12 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 - Cloud monitor reports server CPU, RAM, disk, host, and operating system.
 - Activity & security shows sign-ins, pairing/revocation, companion state, file creation, and analysis events.
 
+## Render telemetry compatibility fix (v4.2.1)
+
+- FastAPI native OpenTelemetry tracing, metrics, and logs are explicitly disabled because this service does not export them. This prevents an externally configured OpenTelemetry logger provider from breaking all ASGI requests and Render health checks.
+- Automatic FastAPI OpenTelemetry exporter configuration is disabled in `render.yaml` with `FASTAPI_OTEL_AUTO_CONFIGURE=false`.
+- FastAPI is pinned to `0.165.1` for reproducible deployments instead of allowing an unbounded upgrade.
+
 ## 1. Configure Groq
 
 Create a Groq API key at <https://console.groq.com/keys>. In Render, open **jarvis-ai → Environment** and set:

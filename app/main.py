@@ -62,7 +62,19 @@ GROQ_MAX_RETRIES_PER_MODEL = 1
 _GROQ_REQUEST_SEMAPHORE = threading.BoundedSemaphore(value=1)
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-app = FastAPI(title="JARVIS AI", version="4.2.0")
+# JARVIS does not export OpenTelemetry from FastAPI. Disable the built-in
+# request telemetry explicitly so externally injected OpenTelemetry providers
+# cannot break request handling (including Render's /api/health checks).
+app = FastAPI(
+    title="JARVIS AI",
+    version="4.2.1",
+    telemetry={
+        "tracing": False,
+        "metrics": False,
+        "logs": False,
+        "auto_configure": False,
+    },
+)
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 pair_codes: dict[str, dict[str, Any]] = {}

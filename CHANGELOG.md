@@ -1,3 +1,10 @@
+## 4.2.1 — Render ASGI health-check fix
+
+- Disabled FastAPI native OpenTelemetry logs, metrics, tracing, and auto-configuration.
+- Added `FASTAPI_OTEL_AUTO_CONFIGURE=false` to Render environment configuration.
+- Pinned FastAPI to `0.165.1` so deploys use a reproducible framework version.
+- Fixes the `get_logger()` positional-argument TypeError shown in Render logs, which was causing `/api/health` to return HTTP 500.
+
 # Changelog
 
 ## 4.1.0
