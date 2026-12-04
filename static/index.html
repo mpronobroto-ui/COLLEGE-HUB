@@ -2,11 +2,11 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080e19">
   <meta name="description" content="JARVIS private AI workspace powered entirely by Groq.">
-  <title>JARVIS AI v4.0 — Personal Workspace</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <title>JARVIS AI v4.1 — Responsive Workspace</title>
+  <link rel="stylesheet" href="/static/style.css?v=4.1.0">
 </head>
 <body>
 <div id="loginScreen" class="login-screen">
@@ -58,10 +58,11 @@
     <div class="provider-card"><div class="provider-top"><span class="provider-led" id="providerLed"></span><b id="providerStatus">Checking provider</b><span class="provider-chip">AI</span></div><div class="provider-name">Groq Cloud</div><div class="provider-model" id="sidebarModel">Model status loading…</div></div>
     <div class="side-bottom"><div class="profile-avatar">J</div><div class="profile-copy"><b>Workspace owner</b><small id="connection">Private session</small></div><button id="logoutBtn" class="icon-plain" title="Sign out" aria-label="Sign out">↗</button></div>
   </aside>
+  <button id="sidebarBackdrop" class="sidebar-backdrop" type="button" aria-label="Close conversations"></button>
 
   <main class="main">
     <header class="topbar">
-      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.0</h1></div>
+      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-expanded="false" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.1</h1></div>
       <div class="topbar-actions">
         <div class="connection-pill"><i></i><span>PRIVATE SESSION</span></div>
         <div class="ai-pill" id="aiProviderBadge"><span class="provider-mini-led"></span> GROQ <span class="pill-divider"></span><small id="headerModel">Connecting…</small></div>

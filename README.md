@@ -14,7 +14,7 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 - Authenticated **Test Groq connection** diagnostic in Cloud monitor.
 
 ### Upgraded assistant interface
-- JARVIS 4.0 three-column layout inspired by the supplied visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
+- JARVIS 4.1 three-column layout inspired by the supplied visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
 - Agent shortcuts start a real chat prompt; Tools menu links to existing Data Studio, My Files, My Computer, and Cloud Monitor panels. The sidebar can collapse on mobile.
 - All assistant deliverables are written directly in the conversation. Code appears in visible fenced blocks with Copy code, Download, and Save to My Files actions; normal writing and explanations remain in the same chat thread.
 - Code-writing mode: JARVIS provides complete runnable programs in named Markdown code blocks, also recognizing short follow-ups such as “do it” after a coding request.
@@ -120,3 +120,11 @@ py -m unittest discover -s tests -v
 - Spreadsheet processing happens on the hosted JARVIS service. For AI commentary, only aggregate statistics and column names are sent to Groq; original data rows are not included.
 - The Windows companion terminal must remain open. There is no hidden background service.
 - JARVIS is an approval-based productivity assistant, not unrestricted remote access. Inspect every requested computer action and approve only actions you intend to run.
+
+
+## 4.1.0 — Responsive workspace layout
+
+- Fixed the desktop three-column grid using explicit named grid areas so the icon rail, conversation sidebar, and chat workspace cannot wrap into implicit rows.
+- Reworked mobile navigation into a compact top rail and a conversation drawer with a dismissible backdrop.
+- Added mobile safe-area spacing, responsive agent cards, a full-width chat composer, and overflow protection.
+- Added a cache-busted stylesheet URL so browsers fetch the current layout after deployment.

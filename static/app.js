@@ -72,7 +72,15 @@ $('loginForm').addEventListener('submit', async event => {
 $('logoutBtn').onclick = signOut;
 $('railProfile').onclick = signOut;
 $('focusSearch').onclick = () => $('historySearch').focus();
-$('toggleSidebar').onclick = () => $('appShell').classList.toggle('sidebar-open');
+function setSidebarOpen(open) {
+  const shell = $('appShell');
+  shell.classList.toggle('sidebar-open', Boolean(open));
+  $('toggleSidebar')?.setAttribute('aria-expanded', String(Boolean(open)));
+  $('sidebarBackdrop')?.setAttribute('aria-hidden', String(!open));
+}
+$('toggleSidebar').onclick = () => setSidebarOpen(!$('appShell').classList.contains('sidebar-open'));
+$('sidebarBackdrop').onclick = () => setSidebarOpen(false);
+document.addEventListener('keydown', event => { if (event.key === 'Escape') setSidebarOpen(false); });
 $('toolsMenuBtn').onclick = () => { const menu = $('toolsMenu'); const open = menu.hidden; menu.hidden = !open; $('toolsMenuBtn').setAttribute('aria-expanded', String(open)); };
 document.querySelectorAll('[data-open-panel]').forEach(button => button.addEventListener('click', () => { $('toolsMenu').hidden = true; $('toolsMenuBtn').setAttribute('aria-expanded', 'false'); setPanel(button.dataset.openPanel); }));
 document.addEventListener('click', event => { if (!event.target.closest('.tools-menu-wrap')) { const menu = $('toolsMenu'); if (menu) menu.hidden = true; const toggle = $('toolsMenuBtn'); if (toggle) toggle.setAttribute('aria-expanded', 'false'); } });
@@ -259,7 +267,7 @@ function renderTaskPlan(box, result) {
 }
 async function sendMessage(text) {
   if (!text.trim()) return;
-  $('appShell').classList.remove('sidebar-open');
+  setSidebarOpen(false);
   if (!activeConversation()) createConversation();
   const current = activeConversation(); const priorHistory = current.messages.slice(-16).map(item => ({ role: item.role, content: item.content })).filter(item => item.content);
   $('welcome').hidden = true; $('message').value = ''; autoResizeMessage();
@@ -313,8 +321,8 @@ $('themeToggle').onclick = () => { const next = document.documentElement.dataset
 function setPanel(name) {
   document.querySelectorAll('.nav').forEach(button => button.classList.toggle('active', button.dataset.panel === name));
   document.querySelectorAll('.panel').forEach(panel => panel.classList.toggle('active', panel.id === `${name}Panel`));
-  const titles = { chat: 'JARVIS AI v4.0', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
-  $('pageTitle').textContent = titles[name] || 'JARVIS'; $('breadcrumb').textContent = name === 'chat' ? 'JARVIS AI / PERSONAL WORKSPACE' : `WORKSPACE / ${String(name).toUpperCase()}`; if (window.innerWidth <= 760) $('appShell').classList.remove('sidebar-open');
+  const titles = { chat: 'JARVIS AI v4.1', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
+  $('pageTitle').textContent = titles[name] || 'JARVIS'; $('breadcrumb').textContent = name === 'chat' ? 'JARVIS AI / PERSONAL WORKSPACE' : `WORKSPACE / ${String(name).toUpperCase()}`; if (window.innerWidth <= 760) setSidebarOpen(false);
   if (name === 'files') loadFiles(); if (name === 'system') loadSystem(); if (name === 'companion') refreshDevices(); if (name === 'activity') loadAudit();
 }
 document.querySelectorAll('.nav').forEach(button => button.onclick = () => setPanel(button.dataset.panel));

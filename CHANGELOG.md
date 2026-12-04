@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1.0
+- Fixed desktop three-column layout with explicit CSS grid areas.
+- Reworked mobile UI into a top navigation rail and responsive conversation drawer.
+- Added a clickable drawer backdrop and Escape-to-close behavior.
+- Added mobile safe-area support and stylesheet cache busting.
+
+
 ## 4.0.0 — Reference-inspired chat workspace
 - Rebuilt the layout into a three-column workspace with a compact icon rail, searchable conversation sidebar, and dedicated main chat canvas.
 - Added six working quick-start agents for coding, data analysis, study tutoring, project planning, content writing, and travel planning. Each starts a prompt in the active chat.

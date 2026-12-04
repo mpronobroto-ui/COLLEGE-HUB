@@ -44,3 +44,244 @@ body{background:radial-gradient(ellipse at 82% 12%,#123f7338 0,transparent 34%),
 @media(max-width:1120px) and (min-width:761px){.app-shell{grid-template-columns:62px 260px minmax(0,1fr)}.main{padding-inline:20px}.connection-pill{display:none}.agent-info small{font-size:7px}}
 @media(max-width:760px){.app-shell{grid-template-columns:58px minmax(0,1fr)}.icon-rail{grid-column:1;grid-row:1;padding:12px 5px}.rail-brand{width:36px;height:36px}.rail-nav{gap:5px}.rail-link.nav{min-height:48px}.rail-link.nav>span{font-size:17px}.rail-link.nav small{font-size:7px}.rail-profile{width:34px;height:34px}.sidebar{display:none;position:fixed;z-index:30;left:58px;top:0;bottom:0;width:min(290px,calc(100vw - 58px));height:100vh;box-shadow:18px 0 50px #0008}.app-shell.sidebar-open .sidebar{display:flex}.main{grid-column:2;grid-row:1;padding:0 12px 16px;min-height:100vh}.sidebar-toggle{display:inline-grid}.topbar{height:60px;margin-bottom:9px}.topbar-title h1{font-size:12px}.topbar-title .eyebrow{font-size:6px}.topbar-actions{gap:5px}.connection-pill{display:none}.ai-pill{padding:6px 8px;font-size:7px}.ai-pill small{max-width:65px}.top-icon{width:29px;height:29px}.welcome{margin-top:3px;padding:0 0 10px}.welcome-kicker{font-size:7px}.hero-orb{width:82px;height:82px;margin:10px auto 8px}.orb-core{width:58px;height:58px}.welcome h2{font-size:24px}.welcome p{font-size:9px}.agents-title-row{margin-top:15px}.suggestions{grid-template-columns:1fr;gap:7px}.suggestions button{min-height:55px}.welcome-model-row{margin-top:8px}.messages{margin:4px auto 10px}.message{max-width:96%;font-size:11px}.message.assistant{width:100%}.composer{padding:9px}.composer-tool-button{padding:6px 9px}.composer-hint{font-size:7px}.composer-foot{font-size:7px}.page-intro h2{font-size:20px}.tool-card{padding:15px}.provider-diagnostics{align-items:flex-start;flex-direction:column}.system-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.charts-grid{grid-template-columns:1fr}.file-create{grid-template-columns:1fr}}
 @media(max-width:420px){.app-shell{grid-template-columns:52px minmax(0,1fr)}.icon-rail{padding-inline:4px}.sidebar{left:52px;width:min(285px,calc(100vw - 52px))}.main{padding-inline:8px}.topbar-actions .ai-pill{display:none}.topbar-actions{gap:4px}.welcome h2{font-size:21px}.welcome p{font-size:8px}.composer-hint{display:none}.composer-foot span:last-child{display:none}.model-chip{font-size:7px}.message{padding:11px 12px}.code-block pre{font-size:10px}}
+
+/* --------------------------------------------------------------------------
+   JARVIS 4.1 · Responsive three-panel layout
+   Explicit grid areas prevent the former two-column media query from pushing
+   the chat into an implicit second row. Cache-busted from index.html.
+   -------------------------------------------------------------------------- */
+html, body { width: 100%; min-width: 320px; overflow-x: hidden; }
+body { min-height: 100dvh; }
+.app-shell {
+  display: grid !important;
+  grid-template-columns: 72px 320px minmax(0, 1fr) !important;
+  grid-template-rows: minmax(100dvh, auto) !important;
+  grid-template-areas: "rail sidebar main" !important;
+  align-items: stretch;
+  width: 100%;
+  min-height: 100dvh;
+  overflow-x: clip;
+}
+.icon-rail { grid-area: rail !important; min-width: 0; width: 72px; height: 100dvh; }
+.sidebar {
+  grid-area: sidebar !important;
+  min-width: 0;
+  width: 320px;
+  max-width: 100%;
+  height: 100dvh;
+  min-height: 100dvh;
+  overflow: hidden;
+}
+.main {
+  grid-area: main !important;
+  min-width: 0;
+  width: 100%;
+  max-width: 100%;
+  min-height: 100dvh;
+  overflow-x: clip;
+  padding: 0 clamp(22px, 3.2vw, 54px) 24px;
+}
+.topbar { min-width: 0; }
+.topbar-title { min-width: 0; }
+.topbar-title h1 { font-size: 15px; }
+.sidebar-head { min-height: 42px; }
+.history-list { max-height: clamp(110px, 19vh, 190px); }
+.agent-list { min-height: 80px; }
+.agent-info b { font-size: 11px; }
+.agent-info small { font-size: 9px; }
+.provider-card { flex: none; }
+.welcome { width: min(100%, 820px); }
+.welcome h2 { font-size: clamp(29px, 3vw, 40px); }
+.welcome p { font-size: 12px; }
+.suggestions { width: min(100%, 760px); }
+.suggestions button { min-height: 72px; padding: 12px 14px; }
+.suggestions button b { font-size: 12px; }
+.suggestions button small { font-size: 10px; }
+.messages { width: min(100%, 960px); }
+.message { font-size: 13px; }
+.message.assistant .message-body { font-size: 13px; }
+.composer-area { width: min(100%, 960px); }
+.composer textarea { font-size: 14px; }
+.sidebar-backdrop { display: none; }
+
+@media (min-width: 761px) and (max-width: 1180px) {
+  .app-shell {
+    grid-template-columns: 64px 276px minmax(0, 1fr) !important;
+    grid-template-areas: "rail sidebar main" !important;
+  }
+  .icon-rail { width: 64px; }
+  .sidebar { width: 276px; padding-inline: 11px; }
+  .main { padding-inline: 22px; }
+  .connection-pill { display: none; }
+  .welcome { margin-top: 10px; }
+  .suggestions { gap: 9px; }
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: 60px minmax(0, 1fr) !important;
+    grid-template-areas: "rail" "main" !important;
+    min-height: 100dvh;
+    width: 100%;
+    overflow: visible;
+  }
+  .icon-rail {
+    grid-area: rail !important;
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    width: 100%;
+    height: 60px;
+    min-height: 60px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-right: 0;
+    border-bottom: 1px solid #203c5d;
+    box-shadow: 0 8px 24px #0002;
+  }
+  .rail-brand { width: 36px; height: 36px; flex: 0 0 36px; border-radius: 11px; font-size: 17px; }
+  .rail-nav {
+    display: flex;
+    align-items: center;
+    justify-content: space-evenly;
+    flex: 1 1 auto;
+    gap: 4px;
+    width: auto;
+    min-width: 0;
+  }
+  .rail-link.nav {
+    flex: 1 1 0;
+    width: auto;
+    max-width: 48px;
+    min-width: 0;
+    min-height: 42px;
+    height: 42px;
+    flex-direction: row;
+    padding: 6px 2px;
+    border-radius: 10px;
+  }
+  .rail-link.nav > span { font-size: 18px; }
+  .rail-link.nav small { display: none; }
+  .rail-bottom { margin: 0; flex: 0 0 auto; }
+  .rail-profile { width: 35px; height: 35px; border-radius: 11px; }
+  .sidebar {
+    grid-area: auto !important;
+    display: none;
+    position: fixed;
+    z-index: 71;
+    top: 70px;
+    left: 10px;
+    right: 10px;
+    bottom: max(72px, env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    height: auto;
+    min-height: 0;
+    max-height: calc(100dvh - 142px);
+    padding: 17px 14px 13px;
+    border: 1px solid #2c496d;
+    border-radius: 17px;
+    box-shadow: 0 24px 70px #000b;
+    overflow: hidden;
+    background: linear-gradient(180deg, #0b1830 0%, #091629 100%);
+  }
+  .app-shell.sidebar-open .sidebar { display: flex; }
+  .sidebar-backdrop {
+    display: none;
+    position: fixed;
+    z-index: 70;
+    inset: 60px 0 0;
+    width: 100%;
+    height: calc(100dvh - 60px);
+    padding: 0;
+    border: 0;
+    background: #020817a8;
+    backdrop-filter: blur(3px);
+  }
+  .app-shell.sidebar-open .sidebar-backdrop { display: block; }
+  .main {
+    grid-area: main !important;
+    grid-column: auto !important;
+    grid-row: auto !important;
+    width: 100%;
+    min-width: 0;
+    min-height: calc(100dvh - 60px);
+    padding: 0 15px calc(16px + env(safe-area-inset-bottom));
+    overflow: visible;
+  }
+  .topbar { height: 58px; flex: 0 0 58px; margin-bottom: 10px; gap: 8px; }
+  .topbar-brandline { gap: 7px; }
+  .sidebar-toggle { display: inline-grid; place-items: center; width: 31px; height: 31px; flex: 0 0 31px; }
+  .topbar-title .eyebrow { font-size: 7px; }
+  .topbar-title h1 { font-size: 13px; }
+  .topbar-actions { gap: 5px; }
+  .connection-pill { display: none; }
+  .ai-pill { padding: 6px 8px; font-size: 7px; }
+  .ai-pill small { max-width: 85px; }
+  .top-icon { width: 30px; height: 30px; }
+  .panel { min-height: calc(100dvh - 128px); }
+  .panel.active { width: 100%; min-width: 0; }
+  .welcome { width: 100%; margin: 7px auto 10px; padding: 0 0 14px; }
+  .welcome-kicker { font-size: 7px; }
+  .hero-orb { width: 84px; height: 84px; margin: 12px auto 9px; }
+  .orb-core { width: 60px; height: 60px; }
+  .welcome h2 { font-size: clamp(23px, 6vw, 30px); line-height: 1.15; }
+  .welcome p { max-width: 520px; font-size: 11px; }
+  .agents-title-row { margin: 16px 2px 9px; }
+  .suggestions { grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; max-width: none; gap: 8px; }
+  .suggestions button { min-width: 0; min-height: 64px; padding: 9px; gap: 8px; }
+  .suggestion-icon { width: 31px; height: 31px; flex: 0 0 31px; }
+  .suggestions button b { font-size: 10px; }
+  .suggestions button small { font-size: 8px; white-space: normal; }
+  .welcome-model-row { margin-top: 10px; }
+  .messages { width: 100%; min-width: 0; margin: 5px auto 10px; min-height: 36px; }
+  .message { max-width: 96%; padding: 11px 12px; font-size: 12px; }
+  .message.assistant { width: 100%; max-width: 100%; }
+  .message.assistant .message-body { font-size: 12px; overflow-wrap: anywhere; }
+  .code-block pre { max-width: 100%; overflow-x: auto; font-size: 11px; }
+  .composer-area { position: sticky; bottom: 0; z-index: 20; width: 100%; margin-top: auto; padding: 9px 0 calc(5px + env(safe-area-inset-bottom)); background: linear-gradient(180deg, #07111f00 0%, #07111ff2 20%, #07111fff 100%); }
+  .composer { border-radius: 15px; padding: 10px; }
+  .composer textarea { min-height: 42px; max-height: 130px; font-size: 13px; }
+  .composer-tool-button { padding: 6px 9px; font-size: 9px; }
+  .composer-hint { font-size: 7px; }
+  .composer-foot { font-size: 7px; padding-top: 7px; }
+  .page-intro { gap: 12px; }
+  .page-intro h2 { font-size: 21px; }
+  .tool-card { padding: 15px; }
+  .provider-diagnostics { align-items: flex-start; flex-direction: column; }
+  .provider-diagnostics button { width: 100%; }
+  .system-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .charts-grid { grid-template-columns: 1fr; }
+  .file-create { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 480px) {
+  .icon-rail { padding-inline: 7px; gap: 5px; }
+  .rail-brand { width: 32px; height: 32px; flex-basis: 32px; }
+  .rail-nav { gap: 2px; }
+  .rail-link.nav { max-width: 43px; height: 39px; min-height: 39px; }
+  .rail-link.nav > span { font-size: 16px; }
+  .rail-profile { width: 32px; height: 32px; }
+  .main { padding-inline: 10px; }
+  .topbar-title .eyebrow { display: none; }
+  .topbar-title h1 { font-size: 12px; }
+  .topbar-actions .ai-pill { display: none; }
+  .topbar-actions { gap: 4px; }
+  .welcome h2 { font-size: 23px; }
+  .welcome p { font-size: 10px; }
+  .suggestions { grid-template-columns: 1fr; gap: 7px; }
+  .suggestions button { min-height: 55px; padding: 8px 10px; }
+  .suggestions button b { font-size: 11px; }
+  .suggestions button small { font-size: 9px; }
+  .composer-hint { display: none; }
+  .composer-foot span:last-child { display: none; }
+  .model-chip { font-size: 7px; }
+  .message { padding: 10px 11px; }
+  .system-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .coordinate-row { grid-template-columns: 1fr 1fr; }
+}
