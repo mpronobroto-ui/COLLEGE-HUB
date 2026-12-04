@@ -103,9 +103,9 @@ class GeminiFallbackTests(unittest.TestCase):
         client, calls = self.make_client(behaviour)
         result = generate_with_fallback(client, "hi")
         self.assertEqual(result.text, "ok from gemini-3.7-flash")
-        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.7-flash"])
+        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.7-flash"])
 
-    def test_temporary_error_recovers_on_retry_of_same_model(self):
+    def test_temporary_error_moves_to_next_model_without_same_model_retry(self):
         from app.main import generate_with_fallback
         state = {"n": 0}
         def behaviour(model):
@@ -115,7 +115,7 @@ class GeminiFallbackTests(unittest.TestCase):
             return SimpleNamespace(text="ok")
         client, calls = self.make_client(behaviour)
         self.assertEqual(generate_with_fallback(client, "hi").text, "ok")
-        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.8-flash"])
+        self.assertEqual(calls, ["gemini-3.8-flash", "gemini-3.7-flash"])
 
     def test_bad_api_key_stops_immediately(self):
         from app.main import generate_with_fallback

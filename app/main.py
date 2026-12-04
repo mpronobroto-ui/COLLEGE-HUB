@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import ipaddress
+from functools import lru_cache
 import json
 import logging
 import os
@@ -50,13 +51,12 @@ logger = logging.getLogger("jarvis.ai")
 # --- Gemini reliability settings -------------------------------------------------
 # Google's API sometimes answers "503 UNAVAILABLE - high demand" for a single model.
 # JARVIS retries briefly, then falls back to other models so chat keeps working.
-DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
-DEFAULT_GEMINI_FALLBACKS = "gemini-3.7-flash,gemini-3.6-flash,gemini-2.5-flash"
-GEMINI_REQUEST_TIMEOUT_MS = 25_000       # per request
-GEMINI_TOTAL_BUDGET_SECONDS = 55         # give up after this long overall
-GEMINI_RETRIES_PER_MODEL = 2             # tries on the same model for temporary errors
-GEMINI_RETRY_DELAY_SECONDS = 1.5
-GEMINI_TEMPORARY_CODES = {408, 500, 502, 503, 504}
+# Prefer the lightweight Flash-Lite model for lower first-token latency. The previous
+# fallback list included aliases that may route back to the same overloaded backend.
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GEMINI_FALLBACKS = "gemini-3.1-flash-lite,gemini-3.8-flash"
+GEMINI_REQUEST_TIMEOUT_MS = 8_000          # cap each provider attempt without cutting off normal replies
+GEMINI_TOTAL_BUDGET_SECONDS = 25           # bound the three-model fallback chain
 
 app = FastAPI(title="JARVIS AI", version="3.0.1")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -220,15 +220,31 @@ def safe_workspace_path(name: str) -> Path:
     return candidate
 
 
+@lru_cache(maxsize=1)
 def get_ai_client():
     key = os.getenv("GEMINI_API_KEY", "").strip()
     if not key or genai is None:
         return None
     try:
         from google.genai import types as genai_types
-        return genai.Client(api_key=key, http_options=genai_types.HttpOptions(timeout=GEMINI_REQUEST_TIMEOUT_MS))
-    except Exception:  # Older SDK without HttpOptions: still works, just without a custom timeout.
-        return genai.Client(api_key=key)
+        http_kwargs: dict[str, Any] = {"timeout": GEMINI_REQUEST_TIMEOUT_MS}
+        # The GenAI SDK may retry 5xx responses internally with exponential backoff.
+        # That hidden wait defeats JARVIS's own fast model fallback, so request one
+        # attempt per model and let generate_with_fallback move to the next model.
+        retry_options_type = getattr(genai_types, "HttpRetryOptions", None)
+        if retry_options_type is not None:
+            http_kwargs["retry_options"] = retry_options_type(attempts=1)
+        return genai.Client(
+            api_key=key,
+            http_options=genai_types.HttpOptions(**http_kwargs),
+        )
+    except Exception:
+        # Compatibility path for older google-genai versions.
+        try:
+            return genai.Client(api_key=key)
+        except Exception:
+            logger.exception("Could not initialize the Gemini client")
+            return None
 
 
 def gemini_model_chain() -> list[str]:
@@ -261,42 +277,48 @@ def is_gemini_key_problem(exc: Exception) -> bool:
 
 
 def generate_with_fallback(client, contents, config=None):
-    """Call Gemini with short retries for temporary errors, then try backup models.
-
-    Raises the last Gemini exception if every model fails. Bad API keys fail immediately,
-    because retrying or switching models cannot fix them.
-    """
+    """Try distinct fast models with one short request each and a bounded total budget."""
     deadline = time.monotonic() + GEMINI_TOTAL_BUDGET_SECONDS
     last_exc: Exception | None = None
-    for model in gemini_model_chain():
-        for attempt in range(1, GEMINI_RETRIES_PER_MODEL + 1):
-            if time.monotonic() > deadline and last_exc is not None:
-                raise last_exc
-            try:
-                kwargs: dict[str, Any] = {"model": model, "contents": contents}
-                if config is not None:
-                    kwargs["config"] = config
-                response = client.models.generate_content(**kwargs)
-                if last_exc is not None:
-                    logger.warning("Gemini answered using model=%s after earlier failures", model)
-                return response
-            except Exception as exc:
-                last_exc = exc
-                if is_gemini_key_problem(exc):
-                    raise
-                status = gemini_error_status(exc)
-                temporary = status is None or status in GEMINI_TEMPORARY_CODES
-                safe_text = str(exc).replace(os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]")[:300]
-                logger.warning(
-                    "Gemini call failed (model=%s, attempt=%d/%d, status=%s): %s",
-                    model, attempt, GEMINI_RETRIES_PER_MODEL, status, safe_text,
-                )
-                if temporary and attempt < GEMINI_RETRIES_PER_MODEL:
-                    time.sleep(GEMINI_RETRY_DELAY_SECONDS * attempt)
-                    continue
-                break  # rate limit, unknown model, or retries used up -> next model
-    assert last_exc is not None
-    raise last_exc
+    models = gemini_model_chain()
+
+    for index, model in enumerate(models, start=1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0.25:
+            logger.warning("Gemini fallback budget exhausted before model=%s", model)
+            break
+
+        attempt_started = time.monotonic()
+        try:
+            kwargs: dict[str, Any] = {"model": model, "contents": contents}
+            if config is not None:
+                kwargs["config"] = config
+            response = client.models.generate_content(**kwargs)
+            elapsed_ms = int((time.monotonic() - attempt_started) * 1000)
+            logger.info("Gemini response succeeded (model=%s, elapsed_ms=%d)", model, elapsed_ms)
+            if last_exc is not None:
+                logger.warning("Gemini answered using model=%s after an earlier model failure", model)
+            return response
+        except Exception as exc:
+            last_exc = exc
+            if is_gemini_key_problem(exc):
+                raise
+            status = gemini_error_status(exc)
+            elapsed_ms = int((time.monotonic() - attempt_started) * 1000)
+            safe_text = str(exc).replace(
+                os.getenv("GEMINI_API_KEY", "__NO_KEY__"), "[REDACTED_API_KEY]"
+            )[:300]
+            logger.warning(
+                "Gemini call failed (model=%s, model_index=%d/%d, elapsed_ms=%d, status=%s): %s",
+                model, index, len(models), elapsed_ms, status, safe_text,
+            )
+            # For transient errors, the next model is the recovery attempt. Do not
+            # wait and retry the same overloaded model before trying a different one.
+            continue
+
+    if last_exc is not None:
+        raise last_exc
+    raise TimeoutError("Gemini fallback time budget expired before a model could be called")
 
 
 def gemini_failure_message(exc: Exception) -> str:
@@ -309,8 +331,8 @@ def gemini_failure_message(exc: Exception) -> str:
         return "Gemini could not find that model name. Check GEMINI_MODEL_NAME in Render > Environment."
     if status == 429:
         return "Gemini's rate limit or free quota was reached. Wait a minute and try again."
-    return ("Gemini is overloaded on Google's side right now (temporary). JARVIS already retried and tried "
-            "backup models. Please send your message again in a minute.")
+    return ("Google's Gemini service is temporarily unavailable or overloaded. JARVIS tried its "
+            "fast backup models but none responded. Please try again shortly.")
 
 
 def validate_http_url(value: str) -> str:
@@ -429,7 +451,7 @@ def parse_ai_plan(message: str) -> dict[str, Any]:
         response = generate_with_fallback(
             client,
             message,
-            {"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 1800},
+            {"response_mime_type": "application/json", "system_instruction": instruction, "temperature": 0.2, "max_output_tokens": 900},
         )
         try:
             raw = json.loads(response.text or "{}")

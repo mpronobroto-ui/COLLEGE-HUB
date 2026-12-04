@@ -45,15 +45,15 @@ Mouse, keyboard, and window actions are deliberately bounded. The companion neve
 
 If you already deployed an earlier JARVIS version, commit and push **all updated project files** to the same GitHub repository. Render will redeploy the updated code. If this is a new deployment, push the contents of this project folder to a private GitHub repository and create a Render Blueprint from `render.yaml`.
 
-Configure these environment variables in Render:
+Configure these environment variables in Render. For an existing service, open **Render → jarvis-ai → Environment** and manually change the two Gemini model variables to the exact values below; an existing dashboard value can continue overriding the values in `render.yaml` until it is updated.
 
 | Variable | Value |
 |---|---|
 | `JARVIS_ADMIN_PASSWORD` | Unique password, at least 12 characters |
 | `JARVIS_SECRET_KEY` | Random secret, at least 32 characters |
 | `GEMINI_API_KEY` | Your Gemini API key |
-| `GEMINI_MODEL_NAME` | Model available to your Gemini account; default `gemini-3.8-flash` |
-| `GEMINI_FALLBACK_MODELS` | Optional. Comma-separated backup models used when the main model is overloaded; default `gemini-3.7-flash,gemini-3.6-flash,gemini-2.5-flash` |
+| `GEMINI_MODEL_NAME` | Model available to your Gemini account; default `gemini-3.5-flash-lite` (fast, lightweight) |
+| `GEMINI_FALLBACK_MODELS` | Optional. Comma-separated backup models used when the main model is overloaded; default `gemini-3.1-flash-lite,gemini-3.8-flash` |
 | `OPENWEATHER_API_KEY` | Optional; only needed for weather |
 
 Generate a secret locally in PowerShell:
@@ -120,7 +120,7 @@ Open `http://127.0.0.1:8000`. Pairing for a local test can use that URL and the 
 - Window management currently targets Windows desktop windows.
 - The companion terminal must remain open; there is no hidden background service.
 - Pairing registry and audit history are in-memory/persistent only according to the configured workspace disk. Free Render filesystems can lose them.
-- Gemini errors are written to Render application logs with the model name and sanitized provider error (the API key is redacted). Temporary errors (503 "high demand", 500, 504, timeouts) are retried once and then JARVIS automatically tries the backup models in `GEMINI_FALLBACK_MODELS`. A bad API key or an unknown model name fails immediately with a specific message in the chat. `/api/health` shows the model order in `ai_models`.
+- Gemini errors are written to Render application logs with the model name and sanitized provider error (the API key is redacted). Temporary errors (503 "high demand", 500, 504, timeouts) immediately move to the next configured model. SDK-level retries are disabled so hidden exponential backoff does not hold the chat request for a long time; each model gets one short attempt. A bad API key or an unknown model name fails immediately with a specific message in the chat. `/api/health` shows the model order in `ai_models`.
 
 This package has been syntax-checked and locally API-tested. It has not been deployed to your Render account or validated on your particular Windows PC. Test it with non-sensitive sample data first.
 
