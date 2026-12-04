@@ -8,10 +8,12 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 - Groq Chat Completions API is the only language-model provider. There are no other AI SDKs, provider keys, or provider fallbacks in this project.
 - Default model: `qwen/qwen3.8-27b` served through Groq. No OpenAI-developed model IDs or Gemini integration are used.
 - Optional fallback IDs can be configured only after verifying that they are non-OpenAI models enabled for your Groq account.
-- Short connect/read timeouts, ordered fallback rotation, clear HTTP error messages, and per-request model/latency reporting.
-- Conversation context is sent to Groq from the active conversation (up to 16 previous messages). The browser stores the local conversation list in its own local storage.
+- Bounded recent-chat context to reduce token bursts, one in-flight Groq request at a time, short retry/backoff for transient provider failures, and `Retry-After`/rate-limit reset handling. Daily quotas are reported clearly and are never retried repeatedly.
+- Conversation context is limited to the latest 8 messages and 12,000 characters across the prompt to reduce token-per-minute spikes. The browser stores local conversation history in its own local storage.
 - JSON task planning is validated server-side before any desktop plan reaches the companion.
 - Authenticated **Test Groq connection** diagnostic in Cloud monitor.
+- Current time queries use the server clock and requested city/device timezone; JARVIS does not ask the model to guess dates.
+- Current weather queries use the OpenWeather API, include the observation timestamp, and cache a city result for at most 60 seconds. Default city: Kolkata, India.
 
 ### Upgraded assistant interface
 - JARVIS 4.1 three-column layout inspired by the supplied visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
@@ -58,9 +60,10 @@ Create a Groq API key at <https://console.groq.com/keys>. In Render, open **jarv
 | `GROQ_FALLBACK_MODELS` | *(blank by default; optional verified non-OpenAI model IDs)* |
 | `JARVIS_ADMIN_PASSWORD` | Unique password of at least 12 characters |
 | `JARVIS_SECRET_KEY` | Random secret of at least 32 characters |
-| `OPENWEATHER_API_KEY` | Optional; only required for live weather lookups |
+| `OPENWEATHER_API_KEY` | Required for live weather lookups |
+| `JARVIS_DEFAULT_CITY` | `Kolkata,IN` (default city when the prompt says only “weather”) |
 
-`qwen/qwen3.8-27b` is currently listed by Groq as a preview model, so it may be changed or removed. Requests are sent to `api.groq.com`; the `/openai/v1/` segment in Groq’s documented compatibility URL is only an API route format and does not select an OpenAI model or send requests to OpenAI. Model IDs and availability can vary by Groq account, plan, or deprecation. Check Groq's current [supported models](https://console.groq.com/docs/models) and [deprecation notices](https://console.groq.com/docs/deprecations) before changing the model chain. The primary model is tried first. Backups are tried only when a preceding request fails, so fallback is not a parallel request and can add delay during provider outages. The application filters out model IDs under the `openai/` namespace and any Gemini-named model IDs.
+`qwen/qwen3.8-27b` is listed in Groq’s production model catalog as of this build; model availability and account access can still change. Requests are sent to `api.groq.com`; the `/openai/v1/` segment in Groq’s documented compatibility URL is only an API route format and does not select an OpenAI model or send requests to OpenAI. Model IDs and availability can vary by Groq account, plan, or deprecation. Check Groq's current [supported models](https://console.groq.com/docs/models) and [deprecation notices](https://console.groq.com/docs/deprecations) before changing the model chain. The primary model is tried first. Backups are tried only when a preceding request fails, so fallback is not a parallel request and can add delay during provider outages. The application filters out model IDs under the `openai/` namespace and any Gemini-named model IDs.
 
 Generate a secret locally in PowerShell:
 
@@ -106,7 +109,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>. For local pairing, the companion accepts HTTP only for `localhost` / `127.0.0.1`. Public use must use HTTPS/WSS.
 
-Run automated tests:
+Run automated tests (29 tests in this build):
 
 ```powershell
 py -m unittest discover -s tests -v
@@ -128,3 +131,13 @@ py -m unittest discover -s tests -v
 - Reworked mobile navigation into a compact top rail and a conversation drawer with a dismissible backdrop.
 - Added mobile safe-area spacing, responsive agent cards, a full-width chat composer, and overflow protection.
 - Added a cache-busted stylesheet URL so browsers fetch the current layout after deployment.
+
+
+## 4.2.0 — Live-data and reliability fix
+
+- Added deterministic current-time handling for Kolkata, other common timezones, and the browser's timezone. Time answers are generated from the server clock, not the language model.
+- Added current OpenWeather responses with observation timestamps, configured default city, and a 60-second cache.
+- Reduced prompt history to 8 recent messages / 12,000 total characters to limit token-per-minute spikes.
+- Serialized Groq requests, retried one transient 5xx/timeout/capacity error, and respected short rate-limit retry headers without repeatedly retrying daily quota exhaustion.
+- Improved HTTP-status-specific error messages and Render log details.
+- Added delegated quick-agent click handling and a one-request-at-a-time guard to prevent duplicate concurrent submissions.

@@ -14,7 +14,9 @@ import secrets
 import socket
 import time
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import threading
 from pathlib import Path
 from typing import Any, Literal
 from types import SimpleNamespace
@@ -51,11 +53,16 @@ logger = logging.getLogger("jarvis.ai")
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 DEFAULT_GROQ_FALLBACKS = ""
 GROQ_CONNECT_TIMEOUT_SECONDS = 3
-GROQ_READ_TIMEOUT_SECONDS = 8
-GROQ_TOTAL_BUDGET_SECONDS = 20
+GROQ_READ_TIMEOUT_SECONDS = 12
+GROQ_TOTAL_BUDGET_SECONDS = 32
+GROQ_MAX_HISTORY_MESSAGES = 8
+GROQ_MAX_MESSAGE_CHARS = 2400
+GROQ_MAX_CONTEXT_CHARS = 12000
+GROQ_MAX_RETRIES_PER_MODEL = 1
+_GROQ_REQUEST_SEMAPHORE = threading.BoundedSemaphore(value=1)
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
 
-app = FastAPI(title="JARVIS AI", version="4.0.0")
+app = FastAPI(title="JARVIS AI", version="4.2.0")
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 pair_codes: dict[str, dict[str, Any]] = {}
@@ -84,7 +91,8 @@ class ConversationMessage(BaseModel):
 
 class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
-    history: list[ConversationMessage] = Field(default_factory=list, max_length=16)
+    history: list[ConversationMessage] = Field(default_factory=list, max_length=10)
+    client_timezone: str | None = Field(default=None, max_length=80)
 
 
 class FileCreateRequest(BaseModel):
@@ -235,17 +243,23 @@ def groq_model_chain() -> list[str]:
         if not name or name in chain:
             continue
         lowered = name.lower()
-        if lowered.startswith("openai/") or "gemini" in lowered:
-            logger.warning("Skipping blocked non-JARVIS model ID in Groq config: %s", name)
+        retired_ids = {
+            "llama-3.1-8b-instant", "llama-3.3-70b-versatile",
+            "qwen/qwen3.6-27b", "groq/compound", "groq/compound-mini",
+        }
+        if lowered.startswith("openai/") or "gpt-oss" in lowered or "gemini" in lowered or lowered in retired_ids:
+            logger.warning("Skipping blocked, non-target, or retired model ID in Groq config: %s", name)
             continue
         chain.append(name)
     return chain
 
 
 class GroqAPIError(RuntimeError):
-    def __init__(self, status_code: int | None, message: str):
+    def __init__(self, status_code: int | None, message: str, headers: dict[str, str] | None = None):
         super().__init__(message)
         self.status_code = status_code
+        self.headers = {str(k).lower(): str(v) for k, v in (headers or {}).items()}
+        self.request_id = self.headers.get("x-request-id") or self.headers.get("request-id")
 
 
 def groq_error_status(exc: Exception) -> int | None:
@@ -256,6 +270,59 @@ def groq_error_status(exc: Exception) -> int | None:
     response = getattr(exc, "response", None)
     status = getattr(response, "status_code", None)
     return status if isinstance(status, int) else None
+
+
+def _parse_duration_seconds(value: str | None) -> float | None:
+    """Parse Groq retry/reset headers such as '2.5', '7.66s', or '2m59.5s'."""
+    if not value:
+        return None
+    raw = str(value).strip().lower()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        pass
+    total = 0.0
+    matched = False
+    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(h|m|s)", raw):
+        matched = True
+        factor = {"h": 3600, "m": 60, "s": 1}[unit]
+        total += float(amount) * factor
+    return total if matched else None
+
+
+def groq_retry_after_seconds(exc: Exception) -> float | None:
+    """Return the provider's requested wait time, preferring Retry-After."""
+    headers = getattr(exc, "headers", {}) or {}
+    parsed = _parse_duration_seconds(headers.get("retry-after"))
+    if parsed is not None:
+        return parsed
+    for name in ("x-ratelimit-reset-tokens", "x-ratelimit-reset-requests"):
+        parsed = _parse_duration_seconds(headers.get(name))
+        if parsed is not None:
+            return parsed
+    return None
+
+
+def _trim_conversation_context(items: list[Any]) -> list[dict[str, str]]:
+    """Bound chat history to avoid exhausting token-per-minute quotas with old turns."""
+    prepared: list[dict[str, str]] = []
+    total = 0
+    for item in reversed(items[-GROQ_MAX_HISTORY_MESSAGES:]):
+        if not isinstance(item, dict) or item.get("role") not in {"user", "assistant"}:
+            continue
+        content = str(item.get("content", "")).strip()
+        if not content:
+            continue
+        content = content[-GROQ_MAX_MESSAGE_CHARS:]
+        remaining = GROQ_MAX_CONTEXT_CHARS - total
+        if remaining <= 0:
+            break
+        if len(content) > remaining:
+            content = content[-remaining:]
+        if content:
+            prepared.append({"role": str(item["role"]), "content": content})
+            total += len(content)
+    return list(reversed(prepared))
 
 
 def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, model: str):
@@ -269,11 +336,7 @@ def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, mode
     if system_instruction:
         messages.append({"role": "system", "content": str(system_instruction)})
     if isinstance(contents, list):
-        for item in contents[-17:]:
-            if isinstance(item, dict) and item.get("role") in {"user", "assistant"}:
-                content = str(item.get("content", ""))[:6000]
-                if content.strip():
-                    messages.append({"role": item["role"], "content": content})
+        messages.extend(_trim_conversation_context(contents))
     else:
         user_content = contents if isinstance(contents, str) else str(contents)
         messages.append({"role": "user", "content": user_content})
@@ -300,64 +363,114 @@ def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, mode
     )
     if response.status_code >= 400:
         detail = response.text[:500].replace(api_key, "[REDACTED_GROQ_API_KEY]")
-        raise GroqAPIError(response.status_code, detail)
+        raise GroqAPIError(response.status_code, detail, dict(response.headers))
     try:
         data = response.json()
         text = data["choices"][0]["message"]["content"]
     except (KeyError, IndexError, TypeError, ValueError) as exc:
-        raise GroqAPIError(response.status_code, f"Invalid Groq response: {type(exc).__name__}") from exc
+        raise GroqAPIError(response.status_code, f"Invalid Groq response: {type(exc).__name__}", dict(response.headers)) from exc
     if not isinstance(text, str) or not text.strip():
-        raise GroqAPIError(response.status_code, "Groq returned an empty response")
+        raise GroqAPIError(response.status_code, "Groq returned an empty response", dict(response.headers))
     elapsed_ms = int((time.monotonic() - started) * 1000)
     logger.info("Groq response succeeded (model=%s, elapsed_ms=%d)", model, elapsed_ms)
     return SimpleNamespace(text=text, model=model, elapsed_ms=elapsed_ms)
 
 
 def generate_with_groq(contents: Any, config: dict[str, Any] | None = None):
-    """Call Groq models in order, moving to another model on transient/model errors."""
+    """Call Groq with bounded context, concurrency, retry-after handling and configured model fallbacks."""
     if not os.getenv("GROQ_API_KEY", "").strip():
         raise RuntimeError("GROQ_API_KEY is not configured")
 
-    models = groq_model_chain()
-    deadline = time.monotonic() + GROQ_TOTAL_BUDGET_SECONDS
-    last_exc: Exception | None = None
-    for index, model in enumerate(models, start=1):
-        if time.monotonic() >= deadline:
-            logger.warning("Groq fallback time budget exhausted before model=%s", model)
-            break
-        started = time.monotonic()
-        try:
-            return _generate_with_groq_model(contents, config, model)
-        except Exception as exc:
-            last_exc = exc
-            status = groq_error_status(exc)
-            safe_text = str(exc).replace(os.getenv("GROQ_API_KEY", "__NO_KEY__"), "[REDACTED_GROQ_API_KEY]")[:500]
-            logger.warning(
-                "Groq request failed (model=%s, model_index=%d/%d, elapsed_ms=%d, status=%s): %s",
-                model, index, len(models), int((time.monotonic() - started) * 1000), status, safe_text,
-            )
-            # Invalid credentials affect every model; do not waste time rotating.
-            if status in {401, 403}:
-                raise
-    if last_exc is not None:
-        raise last_exc
-    raise RuntimeError("No Groq model is configured. Set GROQ_MODEL_NAME or GROQ_FALLBACK_MODELS.")
+    if not _GROQ_REQUEST_SEMAPHORE.acquire(timeout=4):
+        raise RuntimeError("JARVIS is already processing another AI request. Wait a moment and try again.")
+    try:
+        models = groq_model_chain()
+        deadline = time.monotonic() + GROQ_TOTAL_BUDGET_SECONDS
+        last_exc: Exception | None = None
+        for index, model in enumerate(models, start=1):
+            attempt = 0
+            while time.monotonic() < deadline:
+                started = time.monotonic()
+                try:
+                    return _generate_with_groq_model(contents, config, model)
+                except Exception as exc:
+                    last_exc = exc
+                    status = groq_error_status(exc)
+                    safe_text = str(exc).replace(os.getenv("GROQ_API_KEY", "__NO_KEY__"), "[REDACTED_GROQ_API_KEY]")[:500]
+                    retry_after = groq_retry_after_seconds(exc)
+                    headers = getattr(exc, "headers", {}) or {}
+                    rate_state = {
+                        "remaining_requests": headers.get("x-ratelimit-remaining-requests"),
+                        "remaining_tokens": headers.get("x-ratelimit-remaining-tokens"),
+                        "reset_requests": headers.get("x-ratelimit-reset-requests"),
+                        "reset_tokens": headers.get("x-ratelimit-reset-tokens"),
+                        "request_id": getattr(exc, "request_id", None),
+                    }
+                    logger.warning(
+                        "Groq request failed (model=%s, model_index=%d/%d, attempt=%d, elapsed_ms=%d, status=%s, retry_after=%s, rate_state=%s): %s",
+                        model, index, len(models), attempt + 1,
+                        int((time.monotonic() - started) * 1000), status,
+                        retry_after, rate_state, safe_text,
+                    )
+                    # Invalid credentials and invalid request/model errors will not improve by retrying.
+                    if status in {400, 401, 403, 404, 413, 422}:
+                        break
+                    wait_seconds: float | None = None
+                    if status == 429:
+                        # Short token/minute resets can recover quickly; daily/request quotas cannot.
+                        if retry_after is not None and retry_after <= 4 and attempt < GROQ_MAX_RETRIES_PER_MODEL:
+                            wait_seconds = retry_after + 0.15
+                        else:
+                            break
+                    elif status == 498:
+                        wait_seconds = 1.0 if attempt < GROQ_MAX_RETRIES_PER_MODEL else None
+                    elif status in {500, 502, 503, 504} or isinstance(exc, requests.RequestException):
+                        wait_seconds = 0.6 * (attempt + 1) if attempt < GROQ_MAX_RETRIES_PER_MODEL else None
+                    if wait_seconds is None:
+                        break
+                    if time.monotonic() + wait_seconds + 1 >= deadline:
+                        break
+                    time.sleep(wait_seconds)
+                    attempt += 1
+            if time.monotonic() >= deadline:
+                break
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("No Groq model is configured. Set GROQ_MODEL_NAME or GROQ_FALLBACK_MODELS.")
+    finally:
+        _GROQ_REQUEST_SEMAPHORE.release()
 
 
 def groq_failure_message(exc: Exception) -> str:
-    """Explain Groq-only failures without exposing credentials."""
+    """Explain Groq-only failures, including provider reset hints, without exposing credentials."""
     status = groq_error_status(exc)
     if isinstance(exc, RuntimeError) and "GROQ_API_KEY" in str(exc):
         return "Groq is not configured. Add GROQ_API_KEY in Render → Environment, then redeploy."
+    if isinstance(exc, RuntimeError) and "already processing" in str(exc):
+        return "JARVIS is still processing another request. Wait a few seconds, then try again."
     if status in {401, 403}:
         return "Groq rejected GROQ_API_KEY. Create a new Groq API key and update it in Render → Environment."
     if status == 429:
-        return "Groq's rate limit or usage quota was reached. Check your Groq Console usage and limits."
+        wait = groq_retry_after_seconds(exc)
+        if wait is not None and wait >= 60:
+            minutes = max(1, round(wait / 60))
+            return f"Groq's usage quota is exhausted or resetting. Groq reports a reset in about {minutes} minute(s). Check Groq Console → Limits and Usage; JARVIS cannot bypass provider quotas."
+        if wait is not None:
+            return f"Groq rate limit reached. JARVIS waited/retried where possible; Groq indicates another retry in about {max(1, round(wait))} second(s). Please try again shortly."
+        return "Groq rate limit or usage quota reached (HTTP 429). Check Groq Console → Limits and Usage. JARVIS stopped retrying to avoid worsening the limit."
     if status == 404:
-        return "Groq could not find one of the configured model IDs. Check GROQ_MODEL_NAME and GROQ_FALLBACK_MODELS against Groq's active model list."
-    if status in {500, 502, 503, 504} or isinstance(exc, requests.RequestException):
-        return "Groq is temporarily unavailable. JARVIS tried its configured Groq backup models; please try again shortly."
-    return "JARVIS could not get a response from Groq. Check Render Logs for the Groq HTTP status and model error."
+        return "Groq could not find the configured model. Check GROQ_MODEL_NAME against Groq's active model list."
+    if status == 498:
+        return "Groq is currently at capacity for this request. JARVIS retried once; please try again shortly."
+    if status in {500, 502, 503, 504}:
+        return "Groq is temporarily unavailable. JARVIS retried the request once; please try again shortly."
+    if isinstance(exc, requests.Timeout):
+        return "The connection to Groq timed out after an automatic retry. Check Render networking and try again."
+    if isinstance(exc, requests.RequestException):
+        return "JARVIS could not reach Groq after an automatic retry. Check Render Logs and Groq service status."
+    if status in {400, 413, 422}:
+        return "Groq rejected the request or model configuration. Check the full HTTP error in Render Logs; JARVIS has not repeated the same invalid request."
+    return "JARVIS could not get a response from Groq. Check Render Logs for the exact HTTP status and provider message."
 
 
 def validate_http_url(value: str) -> str:
@@ -434,8 +547,152 @@ def normalize_action(action: str, params: dict[str, Any]) -> tuple[str, dict[str
     return action, {}
 
 
-def run_local_tool(message: str) -> dict[str, Any] | None:
+CITY_TIMEZONES = {
+    "kolkata": "Asia/Kolkata", "calcutta": "Asia/Kolkata", "mumbai": "Asia/Kolkata",
+    "delhi": "Asia/Kolkata", "new delhi": "Asia/Kolkata", "bengaluru": "Asia/Kolkata",
+    "bangalore": "Asia/Kolkata", "chennai": "Asia/Kolkata", "hyderabad": "Asia/Kolkata", "india": "Asia/Kolkata", "west bengal": "Asia/Kolkata", "kolkata, india": "Asia/Kolkata",
+    "pune": "Asia/Kolkata", "london": "Europe/London", "paris": "Europe/Paris",
+    "berlin": "Europe/Berlin", "tokyo": "Asia/Tokyo", "singapore": "Asia/Singapore",
+    "dubai": "Asia/Dubai", "new york": "America/New_York", "los angeles": "America/Los_Angeles",
+    "san francisco": "America/Los_Angeles", "chicago": "America/Chicago",
+    "toronto": "America/Toronto", "sydney": "Australia/Sydney", "melbourne": "Australia/Melbourne",
+    "auckland": "Pacific/Auckland", "hong kong": "Asia/Hong_Kong", "seoul": "Asia/Seoul",
+}
+
+
+def _extract_place_after_keyword(message: str, keyword: str) -> str:
+    match = re.search(rf"\b{re.escape(keyword)}\s+(?:in|of|for|at)\s+(.+?)\s*[?.!]*$", message, re.IGNORECASE)
+    place = match.group(1).strip(" ,.") if match else ""
+    place = re.sub(r"\s+(?:right now|currently|today|now|please)$", "", place, flags=re.IGNORECASE)
+    return place.strip(" ,.")
+
+
+_WEATHER_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_WEATHER_CACHE_TTL_SECONDS = 60
+
+
+def _openweather_current(city: str) -> dict[str, Any]:
+    cache_key = city.strip().casefold()
+    cached = _WEATHER_CACHE.get(cache_key)
+    if cached and time.monotonic() - cached[0] < _WEATHER_CACHE_TTL_SECONDS:
+        return cached[1]
+    key = os.getenv("OPENWEATHER_API_KEY", "").strip()
+    if not key:
+        raise RuntimeError("OPENWEATHER_API_KEY is not configured")
+    response = requests.get(
+        "https://api.openweathermap.org/data/2.5/weather",
+        params={"q": city, "appid": key, "units": "metric"},
+        timeout=(2, 6),
+    )
+    if response.status_code >= 400:
+        try:
+            message = str(response.json().get("message", "Weather provider error"))[:160]
+        except Exception:
+            message = "Weather provider error"
+        raise RuntimeError(f"OpenWeather HTTP {response.status_code}: {message}")
+    data = response.json()
+    if not isinstance(data, dict) or not data.get("weather") or "main" not in data:
+        raise RuntimeError("OpenWeather returned an incomplete current-weather response")
+    _WEATHER_CACHE[cache_key] = (time.monotonic(), data)
+    return data
+
+
+def _time_for_city(city: str) -> str:
+    normalized = city.strip().lower()
+    zone_name = CITY_TIMEZONES.get(normalized)
+    if zone_name:
+        current = datetime.now(ZoneInfo(zone_name))
+        offset = current.strftime("%z")
+        zone_label = current.tzname() or zone_name
+        return f"Current time in {city.strip().title()}: {current.strftime('%A, %d %B %Y, %I:%M:%S %p')} {zone_label} (UTC{offset[:3]}:{offset[3:]}). This is the live server clock converted to the city's timezone."
+    data = _openweather_current(city)
+    offset_seconds = int(data.get("timezone", 0))
+    city_tz = timezone(timedelta(seconds=offset_seconds))
+    now = datetime.now(timezone.utc).astimezone(city_tz)
+    offset = now.strftime("%z")
+    return f"Current time in {data.get('name') or city}: {now.strftime('%A, %d %B %Y, %I:%M:%S %p')} UTC{offset[:3]}:{offset[3:]}. This is the live server clock converted using the city's current timezone offset."
+
+
+def _current_weather_message(city: str) -> str:
+    data = _openweather_current(city)
+    observation_utc = datetime.fromtimestamp(int(data.get("dt", time.time())), tz=timezone.utc)
+    local_offset = timezone(timedelta(seconds=int(data.get("timezone", 0))))
+    local_observation = observation_utc.astimezone(local_offset)
+    weather = data["weather"][0]
+    main = data["main"]
+    wind = data.get("wind", {})
+    description = str(weather.get("description", "conditions unavailable")).capitalize()
+    city_name = str(data.get("name") or city)
+    country = str(data.get("sys", {}).get("country", ""))
+    location = f"{city_name}, {country}".rstrip(", ")
+    temp = round(float(main.get("temp", 0)))
+    feels = round(float(main.get("feels_like", main.get("temp", 0))))
+    humidity = int(main.get("humidity", 0))
+    wind_speed = float(wind.get("speed", 0))
+    return (
+        f"Current weather in {location}: {description}, {temp}°C (feels like {feels}°C), "
+        f"humidity {humidity}%, wind {wind_speed:g} m/s. "
+        f"Observation time: {local_observation.strftime('%d %b %Y, %I:%M %p')} (local time). "
+        "Source: OpenWeather current conditions."
+    )
+
+
+def run_local_tool(message: str, client_timezone: str | None = None) -> dict[str, Any] | None:
     q, low = message.strip(), message.strip().lower()
+
+    # Handle live time locally; never ask the LLM to guess the date or clock.
+    if re.search(r"\btime\b", low) and not re.search(r"\b(time limit|runtime|time complexity|time management)\b", low):
+        city = _extract_place_after_keyword(q, "time")
+        if not city:
+            match = re.search(r"\btime\s+([a-z][a-z\s-]{1,50})\s*[?.!]*$", q, re.IGNORECASE)
+            candidate = match.group(1).strip() if match else ""
+            if candidate.lower() in {"is it", "is it now", "it now", "now", "please"}:
+                candidate = ""
+            if not candidate:
+                match = re.search(r"^([a-z][a-z\s-]{1,50})\s+time\s*[?.!]*$", q, re.IGNORECASE)
+                candidate = match.group(1).strip() if match else ""
+            city = candidate
+        try:
+            if city:
+                message_text = _time_for_city(city)
+            elif client_timezone:
+                try:
+                    local_zone = ZoneInfo(client_timezone)
+                    now = datetime.now(local_zone)
+                    offset = now.strftime("%z")
+                    message_text = f"Current time in your device timezone ({client_timezone}): {now.strftime('%A, %d %B %Y, %I:%M:%S %p %Z')} (UTC{offset[:3]}:{offset[3:]})."
+                except (ZoneInfoNotFoundError, ValueError):
+                    now = datetime.now(timezone.utc)
+                    message_text = f"Current server time: {now.strftime('%A, %d %B %Y, %I:%M:%S %p UTC')}."
+            else:
+                now = datetime.now(timezone.utc)
+                message_text = f"Current server time: {now.strftime('%A, %d %B %Y, %I:%M:%S %p UTC')}. Tell me a city or timezone for a local conversion."
+            return {"type": "text", "message": message_text, "source": "server-clock"}
+        except (requests.RequestException, RuntimeError, ValueError) as exc:
+            logger.warning("Live time lookup failed for city=%s: %s", city[:80], str(exc)[:180])
+            return {"type": "text", "message": f"I couldn't verify the timezone for {city}. Check the city name or OPENWEATHER_API_KEY.", "source": "server-clock"}
+
+    if "weather" in low:
+        city = _extract_place_after_keyword(q, "weather") or os.getenv("JARVIS_DEFAULT_CITY", "Kolkata,IN").strip()
+        if not city:
+            return {"type": "text", "message": "Which city should I check? Set JARVIS_DEFAULT_CITY in Render Environment to choose a default.", "source": "openweather"}
+        try:
+            return {"type": "text", "message": _current_weather_message(city), "source": "openweather"}
+        except Exception as exc:
+            logger.warning("Live weather lookup failed for city=%s: %s", city[:80], str(exc)[:180])
+            error = str(exc)
+            if "OPENWEATHER_API_KEY is not configured" in error:
+                message_text = "Live weather is not configured. Add OPENWEATHER_API_KEY in Render Environment and redeploy."
+            elif "OpenWeather HTTP 401" in error:
+                message_text = "OpenWeather rejected the API key (HTTP 401). Check or replace OPENWEATHER_API_KEY in Render Environment."
+            elif "OpenWeather HTTP 429" in error:
+                message_text = "OpenWeather rate limit or usage quota reached (HTTP 429). Check your OpenWeather account limits."
+            elif "OpenWeather HTTP 404" in error:
+                message_text = f"OpenWeather could not find the city '{city}'. Check the spelling and try again."
+            else:
+                message_text = f"I couldn't load current weather for {city}. Check Render Logs and the OpenWeather API key or quota."
+            return {"type": "text", "message": message_text, "source": "openweather"}
+
     if low in {"open calculator", "launch calculator", "open app calculator"}:
         return {"type": "action_suggestion", "action": "open_app", "params": {"app": "calculator"}, "message": "I can request Calculator on your paired computer. Review the action first."}
     if low in {"open notepad", "launch notepad", "open app notepad"}:
@@ -452,18 +709,6 @@ def run_local_tool(message: str) -> dict[str, Any] | None:
         return {"type": "open_url", "url": validate_http_url(target), "message": "Open this link in your browser."}
     if any(term in low for term in ("cloud status", "render status", "server status")):
         return {"type": "system_info", "data": local_system_info(), "message": "Status for the JARVIS hosting server, not your personal computer."}
-    if "weather in " in low or "weather of " in low:
-        city = q[low.find("weather") + 8:].strip()
-        key = os.getenv("OPENWEATHER_API_KEY", "").strip()
-        if not key:
-            return {"type": "text", "message": "Add OPENWEATHER_API_KEY in your hosting environment to enable live weather."}
-        try:
-            response = requests.get("https://api.openweathermap.org/data/2.5/weather", params={"q": city, "appid": key, "units": "metric"}, timeout=12)
-            response.raise_for_status()
-            data = response.json()
-            return {"type": "text", "message": f"Weather in {city}: {data['weather'][0]['description']}, {data['main']['temp']}°C."}
-        except requests.RequestException:
-            return {"type": "text", "message": "Weather lookup failed. Check the city name or weather API configuration."}
     return None
 
 
@@ -487,7 +732,7 @@ def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None) -> 
     if not os.getenv("GROQ_API_KEY", "").strip():
         return {"kind": "chat", "message": "Groq is not configured. Add GROQ_API_KEY in Render Environment."}
     code_mode = is_code_request(message, history)
-    instruction = """You are JARVIS, a capable browser-based AI assistant with a local companion and private workspace. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). For normal questions use kind='chat', put the answer in message, and steps=[]. For computer-control tasks use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED computer actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never claim a computer action has happened before approval and confirmation. Each computer step requires approval in the browser and a second approval in the companion terminal. Do not execute code, run shell commands, or access arbitrary files on the user's computer. However, you ARE able to write, explain, debug, and provide complete runnable code directly in your chat response. NEVER tell the user that you cannot write code or cannot create a program. For code requests, answer with kind='chat' and put the entire solution in the message using Markdown fenced code blocks. For every other requested deliverable (letters, reports, plans, explanations, formulas, tables, outlines, messages, and similar work), include the complete useful content directly in the chat message rather than merely describing what could be created or sending the user to another page. Include the filename in the fence where possible, e.g. ```python filename=even_numbers.py. Add concise run instructions and explain assumptions. For multiple files, give one named code block per file. Do not claim the program has been run, tested, or saved unless that actually occurred. If the user wants a file, explain that they can use the code block's Download or Save to My Files controls. If the user asks for unsupported computer automation or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask for the missing information. For text entry through the companion, only propose type_text when the exact text is clear."""
+    instruction = """You are JARVIS, a capable browser-based AI assistant with a local companion and private workspace. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). For normal questions use kind='chat', put the answer in message, and steps=[]. Never invent current date, time, or weather; deterministic live tools handle those requests, and if live data is unavailable clearly say so. For computer-control tasks use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED computer actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never claim a computer action has happened before approval and confirmation. Each computer step requires approval in the browser and a second approval in the companion terminal. Do not execute code, run shell commands, or access arbitrary files on the user's computer. However, you ARE able to write, explain, debug, and provide complete runnable code directly in your chat response. NEVER tell the user that you cannot write code or cannot create a program. For code requests, answer with kind='chat' and put the entire solution in the message using Markdown fenced code blocks. For every other requested deliverable (letters, reports, plans, explanations, formulas, tables, outlines, messages, and similar work), include the complete useful content directly in the chat message rather than merely describing what could be created or sending the user to another page. Include the filename in the fence where possible, e.g. ```python filename=even_numbers.py. Add concise run instructions and explain assumptions. For multiple files, give one named code block per file. Do not claim the program has been run, tested, or saved unless that actually occurred. If the user wants a file, explain that they can use the code block's Download or Save to My Files controls. If the user asks for unsupported computer automation or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask for the missing information. For text entry through the companion, only propose type_text when the exact text is clear."""
     if code_mode:
         instruction += "\nCODE TASK CONTEXT: The current request or recent conversation asks for programming help. Do the coding task now; do not ask whether the user wants you to proceed. Give a complete, useful implementation rather than merely describing an approach."
     try:
@@ -503,8 +748,8 @@ def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None) -> 
                 "response_mime_type": "application/json",
                 "system_instruction": instruction,
                 "temperature": 0.2,
-                "max_output_tokens": 4096 if code_mode else 1200,
-                "read_timeout_seconds": 20 if code_mode else GROQ_READ_TIMEOUT_SECONDS,
+                "max_output_tokens": 2600 if code_mode else 900,
+                "read_timeout_seconds": 12 if code_mode else GROQ_READ_TIMEOUT_SECONDS,
             },
         )
         model_used = getattr(response, "model", None)
@@ -625,7 +870,7 @@ async def chat(body: ChatRequest, _: str = Depends(require_auth)):
     message = body.message.strip()
     if not message:
         raise HTTPException(400, "Message cannot be empty.")
-    direct = run_local_tool(message)
+    direct = run_local_tool(message, body.client_timezone)
     if direct:
         return direct
     history = [{"role": item.role, "content": item.content} for item in body.history[-16:]]

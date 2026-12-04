@@ -16,6 +16,11 @@ from app.main import (
     parse_ai_plan,
     is_code_request,
     validate_http_url,
+    run_local_tool,
+    groq_failure_message,
+    groq_retry_after_seconds,
+    _parse_duration_seconds,
+    _trim_conversation_context,
 )
 
 
@@ -84,8 +89,8 @@ class GroqOnlyTests(unittest.TestCase):
         self.assertEqual(chain, ["qwen/qwen3.8-27b"])
 
     def test_model_chain_deduplicates_and_respects_configuration(self):
-        with patch.dict(os.environ, {"GROQ_MODEL_NAME": "qwen/qwen3.8-27b", "GROQ_FALLBACK_MODELS": "qwen/qwen3.8-27b,llama-3.3-70b-versatile,openai/gpt-oss-20b,gemini-3.5-flash"}):
-            self.assertEqual(groq_model_chain(), ["qwen/qwen3.8-27b", "llama-3.3-70b-versatile"])
+        with patch.dict(os.environ, {"GROQ_MODEL_NAME": "qwen/qwen3.8-27b", "GROQ_FALLBACK_MODELS": "qwen/qwen3.8-27b,minimaxai/minimax-m2.7,openai/gpt-oss-20b,gemini-3.5-flash"}):
+            self.assertEqual(groq_model_chain(), ["qwen/qwen3.8-27b", "minimaxai/minimax-m2.7"])
 
     def test_api_call_uses_groq_chat_completions_and_json_mode(self):
         response_json = json.dumps({"kind": "chat", "message": "Hello", "steps": []})
@@ -110,12 +115,28 @@ class GroqOnlyTests(unittest.TestCase):
 
     def test_fallback_moves_to_next_groq_model(self):
         from app.main import _generate_with_groq_model
-        success = SimpleNamespace(text="backup worked", model="llama-3.3-70b-versatile", elapsed_ms=5)
-        with patch.dict(os.environ, {"GROQ_FALLBACK_MODELS": "llama-3.3-70b-versatile"}):
-            with patch("app.main._generate_with_groq_model", side_effect=[GroqAPIError(503, "busy"), success]) as call:
+        with patch.dict(os.environ, {"GROQ_FALLBACK_MODELS": "minimaxai/minimax-m2.7"}):
+            success = SimpleNamespace(text="backup worked", model="minimaxai/minimax-m2.7", elapsed_ms=5)
+            with patch("app.main._generate_with_groq_model", side_effect=[GroqAPIError(404, "unknown model"), success]) as call:
                 result = generate_with_groq("hello")
         self.assertEqual(result.text, "backup worked")
-        self.assertEqual([c.args[2] for c in call.call_args_list], ["qwen/qwen3.8-27b", "llama-3.3-70b-versatile"])
+        self.assertEqual([c.args[2] for c in call.call_args_list], ["qwen/qwen3.8-27b", "minimaxai/minimax-m2.7"])
+
+    def test_transient_groq_503_is_retried_once(self):
+        success = SimpleNamespace(text="recovered", model="qwen/qwen3.8-27b", elapsed_ms=12)
+        with patch("app.main._generate_with_groq_model", side_effect=[GroqAPIError(503, "busy"), success]) as call:
+            with patch("app.main.time.sleep") as sleep:
+                result = generate_with_groq("hello")
+        self.assertEqual(result.text, "recovered")
+        self.assertEqual(call.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_429_with_long_reset_is_not_retried_repeatedly(self):
+        exc = GroqAPIError(429, "daily limit", {"x-ratelimit-reset-requests": "1h"})
+        with patch("app.main._generate_with_groq_model", side_effect=exc) as call:
+            with self.assertRaises(GroqAPIError):
+                generate_with_groq("hello")
+        self.assertEqual(call.call_count, 1)
 
     def test_invalid_credentials_do_not_waste_time_on_fallbacks(self):
         with patch("app.main._generate_with_groq_model", side_effect=GroqAPIError(401, "invalid")) as call:
@@ -171,7 +192,7 @@ class GroqOnlyTests(unittest.TestCase):
         self.assertEqual(result["kind"], "chat")
         self.assertIn("```python filename=even_numbers.py", result["message"])
         options = call.call_args.args[1]
-        self.assertEqual(options["max_output_tokens"], 4096)
+        self.assertEqual(options["max_output_tokens"], 2600)
         self.assertIn("NEVER tell the user that you cannot write code", options["system_instruction"])
 
     def test_provider_error_is_reported_without_key_disclosure(self):
@@ -179,6 +200,54 @@ class GroqOnlyTests(unittest.TestCase):
             result = parse_ai_plan("hello")
         self.assertIn("rate limit", result["message"].lower())
         self.assertNotIn("test-groq-key", result["message"])
+
+    def test_context_is_bounded_for_token_rate_limits(self):
+        items = [{"role": "user", "content": "x" * 6000} for _ in range(16)]
+        trimmed = _trim_conversation_context(items)
+        self.assertLessEqual(len(trimmed), 8)
+        self.assertLessEqual(sum(len(item["content"]) for item in trimmed), 12000)
+        self.assertTrue(all(len(item["content"]) <= 2400 for item in trimmed))
+
+    def test_retry_after_headers_are_parsed(self):
+        exc = GroqAPIError(429, "rate limit", {"Retry-After": "2.5", "x-ratelimit-reset-tokens": "7.66s"})
+        self.assertEqual(groq_retry_after_seconds(exc), 2.5)
+        self.assertEqual(_parse_duration_seconds("2m59.5s"), 179.5)
+
+    def test_long_quota_reset_is_explained(self):
+        exc = GroqAPIError(429, "quota", {"x-ratelimit-reset-requests": "1h"})
+        message = groq_failure_message(exc)
+        self.assertIn("quota", message.lower())
+        self.assertIn("60 minute", message.lower())
+
+    def test_live_kolkata_time_is_handled_without_groq(self):
+        result = run_local_tool("time of Kolkata")
+        self.assertEqual(result["source"], "server-clock")
+        self.assertIn("Current time in Kolkata", result["message"])
+        self.assertIn("UTC+05:30", result["message"])
+        self.assertNotIn("2024", result["message"])
+
+    def test_unspecified_time_uses_browser_timezone(self):
+        result = run_local_tool("what time is it now?", "Asia/Kolkata")
+        self.assertEqual(result["source"], "server-clock")
+        self.assertIn("Asia/Kolkata", result["message"])
+        self.assertIn("UTC+05:30", result["message"])
+
+    def test_live_weather_query_uses_openweather_tool_not_groq(self):
+        fake = {
+            "dt": 1796400000, "timezone": 19800, "name": "Kolkata",
+            "sys": {"country": "IN"}, "weather": [{"description": "light rain"}],
+            "main": {"temp": 26.2, "feels_like": 29.0, "humidity": 80},
+            "wind": {"speed": 2.1},
+        }
+        class FakeWeatherResponse:
+            status_code = 200
+            def json(self): return fake
+        with patch.dict(os.environ, {"OPENWEATHER_API_KEY": "test-weather-key"}):
+            with patch("app.main.requests.get", return_value=FakeWeatherResponse()):
+                result = run_local_tool("weather in Kolkata")
+        self.assertEqual(result["source"], "openweather")
+        self.assertIn("Current weather in Kolkata, IN", result["message"])
+        self.assertIn("26°C", result["message"])
 
     def test_no_api_key_produces_configuration_message(self):
         with patch.dict(os.environ, {}, clear=True):

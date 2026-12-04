@@ -6,6 +6,7 @@ let availableWindows = [];
 let conversations = readConversations();
 let activeConversationId = conversations[0]?.id || null;
 let toastTimer = null;
+let chatRequestInFlight = false;
 
 function readConversations() {
   try {
@@ -197,7 +198,7 @@ function addAiMeta(box, ai) {
   if (!ai) return;
   const old = box.querySelector('.ai-meta'); if (old) old.remove();
   const meta = document.createElement('div'); meta.className = 'ai-meta';
-  const bits = ['Groq']; if (ai.model) bits.push(ai.model); if (Number.isFinite(ai.latency_ms)) bits.push(`${ai.latency_ms.toLocaleString()} ms`);
+  const bits = [ai.provider || 'Groq']; if (ai.model) bits.push(ai.model); if (Number.isFinite(ai.latency_ms)) bits.push(`${ai.latency_ms.toLocaleString()} ms`);
   meta.textContent = bits.join(' · '); box.append(meta);
 }
 function renderStoredMessage(message) {
@@ -267,9 +268,11 @@ function renderTaskPlan(box, result) {
 }
 async function sendMessage(text) {
   if (!text.trim()) return;
+  if (chatRequestInFlight) { showToast('JARVIS is already answering. Please wait for the current reply.'); return; }
+  chatRequestInFlight = true;
   setSidebarOpen(false);
   if (!activeConversation()) createConversation();
-  const current = activeConversation(); const priorHistory = current.messages.slice(-16).map(item => ({ role: item.role, content: item.content })).filter(item => item.content);
+  const current = activeConversation(); const priorHistory = current.messages.slice(-8).map(item => ({ role: item.role, content: item.content })).filter(item => item.content);
   $('welcome').hidden = true; $('message').value = ''; autoResizeMessage();
   saveMessage({ role: 'user', content: text, createdAt: Date.now() });
   addMessage('user', text);
@@ -277,21 +280,29 @@ async function sendMessage(text) {
   const indicator = document.createElement('span'); indicator.className = 'typing-dots'; indicator.innerHTML = '<i></i><i></i><i></i>'; waiting.querySelector('.message-body').replaceChildren(indicator);
   $('sendButton')?.setAttribute('disabled', 'disabled');
   try {
-    const result = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, history: priorHistory }) });
+    const result = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, history: priorHistory, client_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null }) });
     const content = result.message || 'Done.'; setMessageText(waiting, content);
     if (result.type === 'action_suggestion') showActionSuggestion(waiting, result);
     if (result.type === 'task_plan') renderTaskPlan(waiting, result);
     if (result.type === 'search' || result.type === 'open_url') { const link = document.createElement('a'); link.href = result.url; link.target = '_blank'; link.rel = 'noopener noreferrer'; link.textContent = 'Open link'; link.className = 'inline-link'; waiting.append(link); }
     if (result.type === 'system_info') { const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); waiting.append(pre); }
-    addAiMeta(waiting, result.ai || { provider: 'Groq' });
-    saveMessage({ role: 'assistant', content, kind: result.type, steps: result.steps || [], ai: result.ai || { provider: 'Groq' }, createdAt: Date.now() });
+    const providerMeta = result.ai || { provider: result.source === 'openweather' ? 'OpenWeather' : result.source === 'server-clock' ? 'Live clock' : 'Groq' };
+    addAiMeta(waiting, providerMeta);
+    saveMessage({ role: 'assistant', content, kind: result.type, steps: result.steps || [], ai: providerMeta, createdAt: Date.now() });
     if (result.ai?.model) { $('headerModel').textContent = result.ai.model; $('sidebarModel').textContent = result.ai.model; $('welcomeModel').textContent = result.ai.model; }
   } catch (error) {
     setMessageText(waiting, error.message); saveMessage({ role: 'assistant', content: error.message, createdAt: Date.now() });
-  } finally { $('sendButton')?.removeAttribute('disabled'); $('message').focus(); }
+  } finally { chatRequestInFlight = false; $('sendButton')?.removeAttribute('disabled'); $('message').focus(); }
 }
 $('chatForm').addEventListener('submit', event => { event.preventDefault(); sendMessage($('message').value.trim()); });
-document.querySelectorAll('[data-prompt]').forEach(button => button.onclick = () => sendMessage(button.dataset.prompt));
+document.addEventListener('click', event => {
+  const promptButton = event.target.closest('[data-prompt]');
+  if (promptButton) {
+    event.preventDefault();
+    const prompt = promptButton.dataset.prompt || '';
+    if (prompt) sendMessage(prompt);
+  }
+});
 $('newChat').onclick = createConversation;
 $('clearChatBtn').onclick = () => { const current = activeConversation(); if (!current?.messages.length) return; if (!confirm('Clear the messages in this conversation? This only removes the local browser copy.')) return; current.messages = []; current.title = 'New conversation'; current.updatedAt = Date.now(); persistConversations(); renderConversation(); };
 $('historySearch').addEventListener('input', renderHistoryList);

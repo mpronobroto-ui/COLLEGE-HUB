@@ -21,3 +21,5 @@ services:
         value: ""
       - key: OPENWEATHER_API_KEY
         sync: false
+      - key: JARVIS_DEFAULT_CITY
+        value: Kolkata,IN

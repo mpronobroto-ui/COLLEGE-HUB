@@ -28,3 +28,13 @@
 - Added conversation context, themes, local searchable chat history, export, voice input, and read-aloud.
 - Added workspace file preview/download and improved cloud monitoring.
 - Added Groq-only provider and action-safety tests.
+
+
+## 4.2.0 — Live data and reliability
+
+- Handle city/device time queries from a deterministic clock instead of generated model text.
+- Retrieve current conditions from OpenWeather, report the provider observation timestamp, and cache city results for 60 seconds.
+- Bound conversation context and generated output sizes to reduce token spikes.
+- Serialize AI requests and retry a transient Groq 5xx/timeout/capacity failure once.
+- Respect Groq retry/reset headers and avoid repeatedly retrying exhausted quotas.
+- Use delegated quick-agent click handling and block duplicate simultaneous chat requests.
