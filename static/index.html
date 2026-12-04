@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d17">
+  <title>JARVIS AI — Personal workspace</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div id="loginScreen" class="login-screen">
+  <form id="loginForm" class="login-card">
+    <div class="brand-mark login-mark">J</div>
+    <span class="eyebrow">PRIVATE AI WORKSPACE</span>
+    <h1>Welcome back.</h1>
+    <p>Sign in to access your JARVIS assistant and paired computer.</p>
+    <label for="loginPassword">JARVIS password</label>
+    <input id="loginPassword" type="password" autocomplete="current-password" required maxlength="512" placeholder="Enter your password">
+    <button class="primary login-button" type="submit">Sign in</button>
+    <div id="loginError" class="error-text" role="alert"></div>
+    <small>Owner authentication must be configured in your hosting environment.</small>
+  </form>
+</div>
+
+<div class="app-shell" id="appShell" hidden>
+  <aside class="sidebar">
+    <div class="brand"><div class="brand-mark">J</div><div><b>JARVIS</b><small>PERSONAL AI</small></div></div>
+    <button class="new-chat" id="newChat">＋ New conversation</button>
+    <div class="side-label">WORKSPACE</div>
+    <button class="nav active" data-panel="chat">✧ <span>Assistant</span></button>
+    <button class="nav" data-panel="companion">⌘ <span>My computer</span></button>
+    <button class="nav" data-panel="analysis">▥ <span>Data analysis</span></button>
+    <button class="nav" data-panel="files">▣ <span>My files</span></button>
+    <button class="nav" data-panel="system">⌁ <span>Cloud monitor</span></button>
+    <button class="nav" data-panel="activity">◷ <span>Activity & security</span></button>
+    <div class="side-bottom"><div class="status-dot"></div><span id="connection">Private session</span><button id="logoutBtn" class="logout-btn" title="Sign out">Sign out</button></div>
+  </aside>
+
+  <main class="main">
+    <header>
+      <div><span class="eyebrow">YOUR PERSONAL AI</span><h1 id="pageTitle">How can I help?</h1></div>
+      <div class="header-right"><span class="online"><i></i> PRIVATE SESSION</span><div class="avatar">J</div></div>
+    </header>
+
+    <section class="panel active" id="chatPanel">
+      <div class="welcome" id="welcome">
+        <div class="orb"><div class="orb-core"></div></div>
+        <h2>At your service.</h2>
+        <p>Ask questions, analyze information, or plan approved tasks on your paired computer.</p>
+        <div class="suggestions">
+          <button data-prompt="Explain how machine learning works with a simple example.">✧ Explain a concept</button>
+          <button data-prompt="Open Calculator on my computer.">⌘ Open Calculator</button>
+          <button data-prompt="Plan a task: open Notepad and type Hello from JARVIS.">▤ Make a multi-step plan</button>
+          <button data-prompt="Help me plan a Python data science project.">⌁ Plan a project</button>
+        </div>
+      </div>
+      <div class="messages" id="messages" aria-live="polite"></div>
+      <div class="composer-wrap">
+        <form id="chatForm" class="composer"><textarea id="message" rows="1" placeholder="Message JARVIS…" required maxlength="8000"></textarea><button type="button" id="voiceBtn" class="icon-btn" title="Voice input">♩</button><button class="send" type="submit" aria-label="Send message">↑</button></form>
+        <div class="disclaimer">JARVIS proposes actions; each step needs browser approval and a second approval on your computer.</div>
+      </div>
+    </section>
+
+    <section class="panel" id="companionPanel">
+      <div class="tool-card">
+        <div class="tool-icon">⌘</div><h2>Connect your computer</h2>
+        <p>The Windows companion creates an outbound encrypted connection. No router port or public remote-desktop port is required.</p>
+        <div class="security-note"><b>Two approvals are required.</b> Review each request in this browser, then approve it again in the visible companion terminal. Actions are allowlisted and one-at-a-time.</div>
+        <div class="pair-row"><button id="startPairing" class="primary">Generate pairing code</button><div id="pairCode" class="pair-code" aria-live="polite">No code yet</div></div>
+        <p class="small-note">The one-time code expires in five minutes. On Windows, extract the project, open <code>companion</code>, run <code>PAIR_COMPANION.bat</code>, then <code>START_COMPANION.bat</code>.</p>
+        <div class="device-header"><h3>Paired devices</h3><button id="refreshDevices" class="secondary">Refresh</button></div>
+        <div id="deviceList" class="device-list">No devices loaded.</div>
+        <div class="device-header"><h3>Approved computer actions</h3><span class="small-note">No shell / script execution</span></div>
+        <label for="deviceSelect">Target computer</label><select id="deviceSelect"><option value="">No paired computer</option></select>
+        <div class="action-grid">
+          <button class="action-card" data-action="open_app" data-app="calculator">▣<b>Open Calculator</b><small>Launch calculator</small></button>
+          <button class="action-card" data-action="open_app" data-app="notepad">▤<b>Open Notepad</b><small>Launch text editor</small></button>
+          <button class="action-card" data-action="open_app" data-app="file_manager">▧<b>Open File Explorer</b><small>Open your home folder</small></button>
+          <button class="action-card" data-action="system_info">⌁<b>Read PC status</b><small>CPU, RAM and disk usage</small></button>
+          <button class="action-card" data-action="window_list">▦<b>List open windows</b><small>Read visible window titles</small></button>
+        </div>
+
+        <div class="control-section">
+          <h3>Keyboard and text</h3>
+          <div class="control-row"><input id="typeText" maxlength="300" placeholder="Text to type into an open Notepad window"><button id="typeTextBtn" class="primary">Type text</button></div>
+          <div class="control-row"><select id="safeKey"><option value="ENTER">Enter</option><option value="TAB">Tab</option><option value="ESC">Escape</option><option value="UP">Arrow up</option><option value="DOWN">Arrow down</option><option value="LEFT">Arrow left</option><option value="RIGHT">Arrow right</option><option value="F5">F5 / Refresh</option><option value="CTRL+L">Ctrl + L</option><option value="CTRL+T">Ctrl + T</option><option value="ALT+TAB">Alt + Tab</option></select><select id="keyTargetApp"><option value="notepad">Notepad</option><option value="calculator">Calculator</option><option value="browser">Web browser</option></select><button id="pressKeyBtn" class="secondary">Press approved key</button></div>
+          <p class="small-note">Text entry is limited to an open Notepad window. Key actions target a selected app window where possible; Alt + Tab is the only global shortcut.</p>
+        </div>
+
+        <div class="control-section">
+          <h3>Mouse and windows</h3>
+          <div class="control-row coordinate-row"><input id="mouseX" type="number" min="0" max="10000" placeholder="X coordinate"><input id="mouseY" type="number" min="0" max="10000" placeholder="Y coordinate"><button id="moveMouseBtn" class="secondary">Move</button><button id="clickMouseBtn" class="primary">One left-click</button></div>
+          <div class="control-row"><select id="windowSelect"><option value="">List windows first</option></select><button id="focusWindowBtn" class="secondary">Focus</button><button id="minimizeWindowBtn" class="secondary">Minimize</button><button id="restoreWindowBtn" class="secondary">Restore</button></div>
+          <p class="small-note">Mouse coordinates are local primary-screen pixels. Only one left-click is supported. Avoid clicking confirmation, payment, deletion, or security-sensitive controls.</p>
+        </div>
+        <div class="open-url-row"><input id="computerUrl" type="url" placeholder="https://example.com"><button id="openComputerUrl" class="primary">Open website on PC</button></div>
+        <div id="companionResult" class="result-box" aria-live="polite">Pair a computer and start the companion to enable these controls.</div>
+      </div>
+    </section>
+
+    <section class="panel" id="analysisPanel">
+      <div class="tool-card">
+        <div class="tool-icon">▥</div><h2>Data analysis studio</h2>
+        <p>Upload a CSV or Excel file to inspect data quality, descriptive statistics, potential outliers, and distributions.</p>
+        <label class="upload-zone" for="dataFile"><span>＋</span><b>Choose a CSV or Excel file</b><small>CSV, XLSX or XLS · Maximum 15 MB</small><input type="file" id="dataFile" accept=".csv,.xlsx,.xls"></label>
+        <label class="ai-optin"><input id="aiInsightsOptIn" type="checkbox"> Generate an AI commentary using aggregate statistics only. Column names and summary statistics are sent to Gemini; original spreadsheet rows are not.</label>
+        <div id="analysisResult"></div>
+      </div>
+    </section>
+
+    <section class="panel" id="filesPanel"><div class="tool-card"><div class="tool-icon">▣</div><h2>JARVIS workspace</h2><p>Files created here stay in the server workspace, not your personal computer.</p><div class="file-create"><input id="fileName" placeholder="example.txt"><input id="fileContent" placeholder="File contents"><button id="createFile" class="primary">Create file</button></div><div id="fileList" class="file-list"></div></div></section>
+    <section class="panel" id="systemPanel"><div class="tool-card"><div class="tool-icon">⌁</div><h2>Cloud monitor</h2><p>This panel reports the Render server, not your Windows computer. Use My computer to request PC status.</p><div id="systemGrid" class="system-grid"></div><button id="refreshSystem" class="primary">Refresh cloud status</button></div></section>
+    <section class="panel" id="activityPanel"><div class="tool-card"><div class="tool-icon">◷</div><h2>Activity and security log</h2><p>Recent sign-ins, device connections, pairing changes, spreadsheet analysis, and computer-action outcomes. Secrets and spreadsheet rows are not recorded.</p><div class="device-header"><h3>Recent events</h3><button id="refreshAudit" class="secondary">Refresh log</button></div><div id="auditList" class="audit-list">Loading activity…</div></div></section>
+  </main>
+</div>
+<script src="/static/app.js"></script>
+</body></html>

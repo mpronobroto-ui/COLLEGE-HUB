@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: jarvis-ai
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.8
+      - key: JARVIS_ADMIN_PASSWORD
+        sync: false
+      - key: JARVIS_SECRET_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL_NAME
+        value: gemini-2.5-flash
+      - key: OPENWEATHER_API_KEY
+        sync: false
