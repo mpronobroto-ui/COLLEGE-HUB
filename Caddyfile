@@ -1,0 +1,4 @@
+{$JARVIS_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy jarvis:8000
+}

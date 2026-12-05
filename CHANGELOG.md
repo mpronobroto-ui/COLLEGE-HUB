@@ -1,3 +1,29 @@
+# Changelog
+
+## 4.7.0 — WebRTC screen transport
+- Replaced JPEG-over-WebSocket screen frames with WebRTC video between the browser and Windows companion.
+- Added authenticated WSS offer/answer signaling with SDP size limits and active-session checks; the server forwards signaling, not decoded video frames.
+- Added aiortc screen capture with a bounded 12-FPS, 1280×800 preview and per-session peer-connection cleanup.
+- Added optional Coturn deployment profile with time-limited TURN REST credentials generated from a private shared secret.
+- Added STUN/TURN configuration, firewall guidance, and explicit warnings about TURN availability and the need for local approval.
+- Updated browser preview to use a video element and retained the existing authenticated, allowlisted remote-control API.
+
+## 4.6.0 — Approved remote screen sessions
+- Added browser-to-laptop remote screen viewing over the existing outbound WSS companion connection.
+- Added view-only and control sessions with visible laptop-side approval, a 10-minute expiry, owner stop control, and disconnect cleanup.
+- Added a restricted remote action API for mouse clicks, approved keys, Notepad text entry, app opening, and window management. No shell or arbitrary script execution was added.
+- Added optional visible Windows user-logon startup shortcut scripts.
+- Documented the powered-off laptop limitation and dedicated-server hardening requirements.
+
+## 4.5.0 — Reduced approvals and offline PC snapshot
+
+- Removed the duplicate browser confirmation. Desktop-changing actions, file-content searches, and file previews retain one local approval in the companion terminal.
+- Read-only system diagnostics and filename-only search now run without repeated approval prompts.
+- Expanded PC diagnostics with OS/build, CPU model and core counts, RAM, disks, uptime, and battery data where supported.
+- Added a local and cloud metadata-only snapshot, refreshed every 15 minutes, so saved PC details and filename results remain viewable when the laptop is offline.
+- Offline search is limited to the last synced filenames and metadata; opening or previewing files still requires the laptop to be online.
+- Improved safe error messages so companion failures include a short underlying reason instead of only the exception type.
+
 ## 4.4.2 — Groq request reliability and workspace refinement
 
 - Normal chat, tutoring, writing, research, and code generation now use plain-text completions instead of forcing every response through JSON validation.

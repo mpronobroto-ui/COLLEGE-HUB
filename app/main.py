@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import contextlib
 import hashlib
 import hmac
 import ipaddress
@@ -12,6 +13,7 @@ import platform
 import re
 import secrets
 import socket
+import struct
 import time
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -37,11 +39,14 @@ load_dotenv(BASE_DIR / ".env")
 WORKSPACE = Path(os.getenv("JARVIS_PERSISTENT_DIR", str(BASE_DIR / "workspace"))).expanduser().resolve()
 WORKSPACE.mkdir(parents=True, exist_ok=True)
 DEVICE_DB = WORKSPACE / "companion_devices.json"
+SNAPSHOT_DIR = WORKSPACE / "companion_snapshots"
 AUDIT_DB = WORKSPACE / "activity.jsonl"
 IS_RENDER = bool(os.getenv("RENDER"))
 SESSION_TTL_SECONDS = 8 * 60 * 60
 PAIR_TTL_SECONDS = 5 * 60
 COMMAND_TIMEOUT_SECONDS = 90
+REMOTE_SESSION_MAX_SECONDS = 10 * 60
+MAX_REMOTE_SIGNAL_SDP_CHARS = 200_000
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 
 logger = logging.getLogger("jarvis.ai")
@@ -105,7 +110,7 @@ AGENT_PROFILES: dict[str, dict[str, str]] = {
     "planner": {"name": "Project Planner", "model_env": "GROQ_AGENT_MODEL_PLANNER", "reasoning_effort": "low", "instruction": "Act as a practical product and project planner. Turn goals into requirements, architecture, milestones, dependencies, risks, and a realistic implementation sequence."},
     "writer": {"name": "Content Writer", "model_env": "GROQ_AGENT_MODEL_WRITER", "reasoning_effort": "none", "instruction": "Act as a professional editor and content writer. Match the requested audience, tone, length, and format. Deliver polished, ready-to-use writing."},
     "research": {"name": "Research Analyst", "model_env": "GROQ_AGENT_MODEL_RESEARCH", "reasoning_effort": "low", "instruction": "Act as a research analyst. Separate established facts, assumptions, and uncertainty. Do not claim to have searched the live web unless a live search tool result is actually provided."},
-    "computer": {"name": "Computer Assistant", "model_env": "GROQ_AGENT_MODEL_COMPUTER", "reasoning_effort": "none", "instruction": "Act as a Windows computer assistant. You may propose only the explicit allowlisted companion actions described below. File search is limited to Desktop, Documents, and Downloads. File inspection is user-approved and blocks credential/secret files. Never claim an action or file inspection occurred before its result is returned."},
+    "computer": {"name": "Computer Assistant", "model_env": "GROQ_AGENT_MODEL_COMPUTER", "reasoning_effort": "none", "instruction": "Act as a Windows computer assistant. You may propose only the explicit allowlisted companion actions described below. File search is limited to Desktop, Documents, and Downloads. Read-only system status and filename-only search run without repeated approval; content search, file previews, and desktop-changing actions require one local approval. Credential/secret files are blocked. Never claim an action or file inspection occurred before its result is returned."},
     "travel": {"name": "Travel Planner", "model_env": "GROQ_AGENT_MODEL_TRAVEL", "reasoning_effort": "none", "instruction": "Act as a travel planner. Build practical itineraries and budgets, distinguish estimates from verified current facts, and state when live opening hours, prices, or transport details need verification."},
     "marketing": {"name": "YouTube & Marketing Creator", "model_env": "GROQ_AGENT_MODEL_MARKETING", "reasoning_effort": "low", "instruction": "Act as a video and digital marketing strategist. Create strong YouTube hooks, scripts, titles, descriptions, SEO keyword ideas, content calendars, and platform-specific social posts. Do not promise performance or invent analytics."},
     "design": {"name": "UI & Brand Designer", "model_env": "GROQ_AGENT_MODEL_DESIGN", "reasoning_effort": "low", "instruction": "Act as a senior UI/UX and brand designer. Turn goals into accessible design systems, page layouts, component specs, responsive behavior, visual hierarchy, color and typography guidance, and implementation-ready HTML/CSS suggestions. Be specific and practical."},
@@ -128,7 +133,7 @@ def agent_model(agent_id: str | None) -> str:
 # cannot break request handling (including Render's /api/health checks).
 app = FastAPI(
     title="JARVIS AI",
-    version="4.4.2",
+    version="4.7.0",
     telemetry={
         "tracing": False,
         "metrics": False,
@@ -141,6 +146,10 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 pair_codes: dict[str, dict[str, Any]] = {}
 pair_attempts: dict[str, dict[str, Any]] = {}
 active_sockets: dict[str, WebSocket] = {}
+active_remote_sessions: dict[str, dict[str, Any]] = {}
+remote_viewers: dict[str, set[WebSocket]] = {}
+remote_action_last_at: dict[str, float] = {}
+remote_expiry_tasks: dict[str, asyncio.Task] = {}
 pending_commands: dict[str, asyncio.Future] = {}
 device_activity: dict[str, float] = {}
 login_attempts: dict[str, dict[str, Any]] = {}
@@ -154,6 +163,10 @@ ALLOWED_APPS = {"calculator", "notepad", "file_manager"}
 ALLOWED_KEYS = {
     "ENTER", "TAB", "ESC", "UP", "DOWN", "LEFT", "RIGHT", "F5",
     "CTRL+L", "CTRL+T", "ALT+TAB",
+}
+REMOTE_CONTROL_ACTIONS = {
+    "open_app", "open_url", "type_text", "press_key", "mouse_move", "mouse_click",
+    "window_list", "window_focus", "window_minimize", "window_restore",
 }
 
 
@@ -180,6 +193,7 @@ class OpenRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=512)
+    totp_code: str | None = Field(default=None, min_length=6, max_length=8)
 
 
 class PairCompleteRequest(BaseModel):
@@ -197,6 +211,23 @@ class RevokeRequest(BaseModel):
     device_id: str
 
 
+class RemoteSessionStartRequest(BaseModel):
+    device_id: str = Field(min_length=32, max_length=32)
+    mode: Literal["view", "control"] = "view"
+
+
+class RemoteSessionStopRequest(BaseModel):
+    device_id: str = Field(min_length=32, max_length=32)
+    session_id: str = Field(min_length=20, max_length=100)
+
+
+class RemoteActionRequest(BaseModel):
+    device_id: str = Field(min_length=32, max_length=32)
+    session_id: str = Field(min_length=20, max_length=100)
+    action: str = Field(min_length=1, max_length=40)
+    params: dict[str, Any] = Field(default_factory=dict)
+
+
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
@@ -209,18 +240,43 @@ def auth_is_configured() -> bool:
     return len(os.getenv("JARVIS_ADMIN_PASSWORD", "")) >= 12 and len(os.getenv("JARVIS_SECRET_KEY", "")) >= 32
 
 
+def totp_is_configured() -> bool:
+    return bool(os.getenv("JARVIS_TOTP_SECRET", "").strip())
+
+
+def verify_totp_code(code: str | None, *, now: float | None = None) -> bool:
+    """Verify a six-digit RFC 6238 TOTP code with a narrow +/- 30 second window."""
+    secret = os.getenv("JARVIS_TOTP_SECRET", "").strip().replace(" ", "").upper()
+    if not secret or not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
+        return False
+    try:
+        padding = "=" * ((8 - len(secret) % 8) % 8)
+        key = base64.b32decode(secret + padding, casefold=True)
+    except (ValueError, base64.binascii.Error):
+        return False
+    current_counter = int((time.time() if now is None else now) // 30)
+    for counter in (current_counter - 1, current_counter, current_counter + 1):
+        digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+        offset = digest[-1] & 0x0F
+        binary = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+        expected = f"{binary % 1_000_000:06d}"
+        if hmac.compare_digest(code, expected):
+            return True
+    return False
+
+
 def _secret_key() -> bytes:
     return os.getenv("JARVIS_SECRET_KEY", "").encode("utf-8")
 
 
 def create_session_token() -> str:
-    payload = json.dumps({"sub": "owner", "exp": int(time.time()) + SESSION_TTL_SECONDS}, separators=(",", ":")).encode()
+    payload = json.dumps({"sub": "owner", "mfa": totp_is_configured(), "exp": int(time.time()) + SESSION_TTL_SECONDS}, separators=(",", ":")).encode()
     encoded = _b64(payload)
     signature = hmac.new(_secret_key(), encoded.encode(), hashlib.sha256).digest()
     return encoded + "." + _b64(signature)
 
 
-def verify_session_token(token: str) -> bool:
+def verify_session_token(token: str, *, require_mfa: bool = False) -> bool:
     if not auth_is_configured() or "." not in token:
         return False
     encoded, supplied = token.rsplit(".", 1)
@@ -229,7 +285,8 @@ def verify_session_token(token: str) -> bool:
         return False
     try:
         payload = json.loads(_unb64(encoded))
-        return payload.get("sub") == "owner" and int(payload.get("exp", 0)) > int(time.time())
+        valid_owner = payload.get("sub") == "owner" and int(payload.get("exp", 0)) > int(time.time())
+        return bool(valid_owner and (not require_mfa or payload.get("mfa") is True))
     except (ValueError, TypeError, json.JSONDecodeError):
         return False
 
@@ -241,6 +298,19 @@ async def require_auth(authorization: str | None = Header(default=None)) -> str:
         raise HTTPException(401, "Please sign in to JARVIS.")
     if not verify_session_token(authorization[7:].strip()):
         raise HTTPException(401, "Your JARVIS session expired. Please sign in again.")
+    return "owner"
+
+
+async def require_remote_auth(authorization: str | None = Header(default=None)) -> str:
+    """Remote sessions require TOTP to remain configured and a password + TOTP token."""
+    if not auth_is_configured():
+        raise HTTPException(503, "Authentication is not configured.")
+    if not totp_is_configured():
+        raise HTTPException(503, "Remote access is disabled because JARVIS_TOTP_SECRET is not configured.")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Please sign in with your authenticator code before remote access.")
+    if not verify_session_token(authorization[7:].strip(), require_mfa=True):
+        raise HTTPException(401, "Remote access requires a fresh password + authenticator-code sign-in.")
     return "owner"
 
 
@@ -275,6 +345,93 @@ def save_devices(devices: dict[str, dict[str, Any]]) -> None:
     temp.replace(DEVICE_DB)
 
 
+def snapshot_path_for_device(device_id: str) -> Path:
+    if not re.fullmatch(r"[a-f0-9]{32}", str(device_id)):
+        raise HTTPException(400, "Invalid device identifier.")
+    return SNAPSHOT_DIR / f"{device_id}.json"
+
+
+def sanitize_companion_snapshot(raw: dict[str, Any]) -> dict[str, Any]:
+    """Accept only bounded PC diagnostics and file metadata, never file contents."""
+    captured_at = str(raw.get("captured_at", ""))[:80]
+    system_in = raw.get("system") if isinstance(raw.get("system"), dict) else {}
+    allowed_system = {
+        "os", "os_version", "os_edition", "hostname", "machine", "architecture", "cpu_name",
+        "cpu_physical_cores", "cpu_logical_cores", "cpu_frequency_mhz", "cpu_percent",
+        "ram_total_gb", "ram_used_gb", "ram_available_gb", "ram_percent", "boot_time",
+        "uptime_seconds", "battery_percent", "battery_plugged", "errors",
+    }
+    system = {key: system_in[key] for key in allowed_system if key in system_in}
+    for key in ("os", "os_version", "os_edition", "hostname", "machine", "architecture", "cpu_name", "boot_time"):
+        if key in system:
+            system[key] = str(system[key])[:200]
+    system["disks"] = []
+    for disk in system_in.get("disks", [])[:16] if isinstance(system_in.get("disks"), list) else []:
+        if not isinstance(disk, dict):
+            continue
+        system["disks"].append({
+            "mount": str(disk.get("mount", ""))[:80],
+            "filesystem": str(disk.get("filesystem", ""))[:30],
+            **{key: disk.get(key) for key in ("total_gb", "used_gb", "free_gb", "percent") if isinstance(disk.get(key), (int, float))},
+        })
+    if isinstance(system.get("errors"), list):
+        system["errors"] = [str(item)[:180] for item in system["errors"][:10]]
+    else:
+        system["errors"] = []
+    clean_files = []
+    files_in = raw.get("files") if isinstance(raw.get("files"), list) else []
+    if len(files_in) > 2500:
+        raise HTTPException(413, "The cached file index is too large. Reduce the local index limit and retry.")
+    for item in files_in:
+        if not isinstance(item, dict):
+            continue
+        folder = str(item.get("folder", ""))[:30]
+        if folder not in {"Desktop", "Documents", "Downloads"}:
+            continue
+        name = str(item.get("name", ""))[:180]
+        path = str(item.get("path", ""))[:1000]
+        if not name or not path:
+            continue
+        try:
+            size_bytes = max(0, min(int(item.get("size_bytes", 0) or 0), 10**15))
+        except (TypeError, ValueError, OverflowError):
+            size_bytes = 0
+        clean_files.append({
+            "name": name, "path": path, "folder": folder,
+            "size_bytes": size_bytes,
+            "modified": str(item.get("modified", ""))[:30],
+            "extension": str(item.get("extension", ""))[:20],
+        })
+    return {
+        "schema_version": 1,
+        "captured_at": captured_at,
+        "device_name": str(raw.get("device_name", "Computer"))[:80],
+        "system": system,
+        "files": clean_files,
+        "file_count": len(clean_files),
+        "file_index_truncated": bool(raw.get("file_index_truncated", False)),
+        "searched_folders": [str(value)[:30] for value in raw.get("searched_folders", [])[:3]] if isinstance(raw.get("searched_folders"), list) else [],
+        "metadata_only": True,
+    }
+
+
+def save_device_snapshot(device_id: str, snapshot: dict[str, Any]) -> None:
+    path = snapshot_path_for_device(device_id)
+    SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(path)
+
+
+def load_device_snapshot(device_id: str) -> dict[str, Any] | None:
+    path = snapshot_path_for_device(device_id)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return raw if isinstance(raw, dict) else None
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        return None
+
+
 def device_token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -287,15 +444,125 @@ def find_device_by_token(token: str) -> tuple[str, dict[str, Any]] | None:
     return None
 
 
+async def close_remote_viewers(device_id: str, reason: str = "Remote session ended") -> None:
+    viewers = list(remote_viewers.pop(device_id, set()))
+    for viewer in viewers:
+        try:
+            await viewer.close(code=4003, reason=reason[:120])
+        except Exception:
+            pass
+
+
+async def stop_remote_session(device_id: str, reason: str = "Stopped by owner") -> None:
+    expiry_task = remote_expiry_tasks.pop(device_id, None)
+    if expiry_task and expiry_task is not asyncio.current_task():
+        expiry_task.cancel()
+    session = active_remote_sessions.get(device_id)
+    if not session:
+        await close_remote_viewers(device_id, reason)
+        return
+    session["status"] = "stopped"
+    session["ended_at"] = time.time()
+    connection = active_sockets.get(device_id)
+    if connection:
+        try:
+            await connection.send_json({"type": "remote_session_stop", "session_id": session.get("session_id"), "reason": reason[:120]})
+        except Exception:
+            pass
+    await close_remote_viewers(device_id, reason)
+    remote_action_last_at.pop(str(session.get("session_id", "")), None)
+    audit_event("remote_session_stopped", status="success", detail=f"{session.get('mode', 'view')} · {reason[:100]}")
+
+
+async def expire_remote_session_after(device_id: str, session_id: str, expires_at: float) -> None:
+    try:
+        await asyncio.sleep(max(0.0, expires_at - time.time()))
+        session = active_remote_sessions.get(device_id)
+        if (session and hmac.compare_digest(str(session.get("session_id", "")), session_id)
+                and session.get("status") in {"pending_local_approval", "active"}):
+            session["status"] = "expired"
+            session["ended_at"] = time.time()
+            connection = active_sockets.get(device_id)
+            if connection:
+                try:
+                    await connection.send_json({"type": "remote_session_stop", "session_id": session_id, "reason": "Session time limit reached"})
+                except Exception:
+                    pass
+            await close_remote_viewers(device_id, "Remote session expired")
+            remote_action_last_at.pop(session_id, None)
+            audit_event("remote_session_expired", status="expired", detail=str(device_id)[:12])
+    except asyncio.CancelledError:
+        raise
+    finally:
+        current = remote_expiry_tasks.get(device_id)
+        if current is asyncio.current_task():
+            remote_expiry_tasks.pop(device_id, None)
+
+
+def remote_session_for(device_id: str) -> dict[str, Any] | None:
+    session = active_remote_sessions.get(device_id)
+    if not session:
+        return None
+    if float(session.get("expires_at", 0)) <= time.time() and session.get("status") in {"pending_local_approval", "active"}:
+        session["status"] = "expired"
+        session["ended_at"] = time.time()
+        return session
+    return session
+
+
+async def dispatch_companion_command(device_id: str, action: str, params: dict[str, Any], *, origin: str = "dashboard", session_id: str | None = None) -> dict[str, Any]:
+    connection = active_sockets.get(device_id)
+    if not connection:
+        raise HTTPException(409, "Your computer is offline. Start the JARVIS companion and retry.")
+    command_id = secrets.token_urlsafe(18)
+    future = asyncio.get_running_loop().create_future()
+    pending_commands[command_id] = future
+    summary = action if action not in {"open_app", "open_url"} else f"{action}: {params.get('app', params.get('url', ''))}"
+    audit_event("computer_action_requested", status="pending", detail=summary)
+    try:
+        payload = {"type": "command", "command_id": command_id, "action": action, "params": params, "origin": origin}
+        if session_id:
+            payload["session_id"] = session_id
+        await connection.send_json(payload)
+        result = await asyncio.wait_for(future, timeout=COMMAND_TIMEOUT_SECONDS)
+        audit_event("computer_action_result", status="success" if result.get("ok") else "declined_or_failed", detail=summary)
+        return result
+    except asyncio.TimeoutError:
+        audit_event("computer_action_result", status="timeout", detail=summary)
+        raise HTTPException(504, "No result received. The companion may have declined the task or timed out.")
+    except (WebSocketDisconnect, RuntimeError):
+        audit_event("computer_action_result", status="disconnected", detail=summary)
+        raise HTTPException(409, "The computer disconnected before completing the task.")
+    finally:
+        pending_commands.pop(command_id, None)
+
+
 def local_system_info() -> dict[str, Any]:
-    root = Path.home().anchor or "/"
-    memory = psutil.virtual_memory()
-    return {
-        "os": f"{platform.system()} {platform.release()}", "machine": platform.machine(),
-        "hostname": socket.gethostname(), "cpu_percent": psutil.cpu_percent(interval=0.2),
-        "ram_percent": memory.percent, "ram_total_gb": round(memory.total / (1024 ** 3), 1),
-        "disk_percent": psutil.disk_usage(root).percent,
+    """Status of the JARVIS hosting server, not the paired personal computer."""
+    info: dict[str, Any] = {
+        "os": f"{platform.system()} {platform.release()}",
+        "os_version": platform.version()[:120], "machine": platform.machine(),
+        "hostname": socket.gethostname(), "cpu_logical_cores": psutil.cpu_count(logical=True),
     }
+    try:
+        info["cpu_percent"] = psutil.cpu_percent(interval=0.2)
+    except Exception:
+        info["cpu_percent"] = None
+    try:
+        memory = psutil.virtual_memory()
+        info.update({"ram_percent": memory.percent, "ram_total_gb": round(memory.total / (1024 ** 3), 2),
+                     "ram_available_gb": round(memory.available / (1024 ** 3), 2)})
+    except Exception:
+        pass
+    try:
+        root = Path.home().anchor or "/"
+        usage = psutil.disk_usage(root)
+        info["disk_percent"] = usage.percent
+        info["disk_total_gb"] = round(usage.total / (1024 ** 3), 2)
+        info["disk_free_gb"] = round(usage.free / (1024 ** 3), 2)
+    except Exception:
+        info["disk_percent"] = None
+    return info
 
 
 def safe_workspace_path(name: str) -> Path:
@@ -814,8 +1081,11 @@ def run_local_tool(message: str, client_timezone: str | None = None) -> dict[str
         return {"type": "action_suggestion", "action": "open_app", "params": {"app": "notepad"}, "message": "I can request Notepad on your paired computer. Review the action first."}
     if low in {"open file explorer", "open file manager", "open app file manager"}:
         return {"type": "action_suggestion", "action": "open_app", "params": {"app": "file_manager"}, "message": "I can request File Explorer on your paired computer. Review the action first."}
-    if any(term in low for term in ("my pc status", "my computer status", "my computer system info", "my pc system info")):
-        return {"type": "action_suggestion", "action": "system_info", "params": {}, "message": "I can request basic status information from your paired computer."}
+    if (low in {"system info", "system information", "pc info", "computer info", "laptop info", "pc specs", "computer specs", "laptop specs"}
+            or re.fullmatch(r"(?:show|get|read|check|display|fetch)\s+(?:the\s+)?system\s+info(?:rmation)?", low)
+            or re.search(r"\b(?:my|this)\s+(?:windows\s+)?(?:pc|computer|laptop)\b.{0,50}\b(?:system\s+)?(?:info(?:rmation)?|details|specs|specifications|status)\b", low)
+            or re.search(r"\b(?:system\s+info(?:rmation)?|specs|specifications)\b.{0,50}\b(?:my|this)\s+(?:pc|computer|laptop)\b", low)):
+        return {"type": "action_suggestion", "action": "system_info", "params": {}, "message": "I can collect detailed, read-only hardware and operating-system information from your paired computer. No local approval prompt is needed for this read-only check."}
     if low.startswith("search for ") or low.startswith("google search "):
         term = q.split(" ", 2)[-1]
         return {"type": "search", "url": "https://www.google.com/search?q=" + quote_plus(term), "message": f"Search results for: {term}"}
@@ -848,6 +1118,14 @@ def is_explicit_computer_action_request(message: str) -> bool:
     text = re.sub(r"\s+", " ", str(message or "").strip().lower())
     if not text:
         return False
+    if text in {"system info", "system information", "pc info", "computer info", "laptop info", "pc specs", "computer specs", "laptop specs"}:
+        return True
+    if re.fullmatch(r"(?:show|get|read|check|display|fetch)\s+(?:the\s+)?system\s+info(?:rmation)?", text):
+        return True
+    if re.search(r"\b(?:my|this)\s+(?:windows\s+)?(?:pc|computer|laptop)\b.{0,50}\b(?:system\s+)?(?:info(?:rmation)?|details|specs|specifications|status)\b", text):
+        return True
+    if re.search(r"\b(?:system\s+info(?:rmation)?|specs|specifications)\b.{0,50}\b(?:my|this)\s+(?:pc|computer|laptop)\b", text):
+        return True
     # Questions asking for instructions should receive a normal explanation, not execute a plan.
     if re.match(r"^(how do i|how can i|how to|can you explain|explain how|tell me how|what is the way to)\b", text):
         return False
@@ -907,7 +1185,7 @@ ACTIVE SPECIALIST: {profile['name']}. {profile['instruction']}
 Return exactly one JSON object matching the strict schema. Root keys are kind ('chat' or 'plan'), message (string), and steps (array). For a clear explicit local-computer command, use kind='plan' and no more than five sequential steps. If the action is ambiguous or unsupported, use kind='chat' and explain the limitation.
 Allowed actions and exact params: open_app {{app: calculator|notepad|file_manager}}; open_url {{url: public http/https URL}}; system_info {{}}; type_text {{text: 1-300 single-line ASCII characters, target_app: notepad}}; press_key {{key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser except ALT+TAB}}; mouse_move {{x: integer,y: integer}}; mouse_click {{x: integer,y: integer}}; window_list {{}}; window_focus {{title: string}}; window_minimize {{title: string}}; window_restore {{title: string}}; file_search {{query: filename or term, folder: all|desktop|documents|downloads, search_contents: boolean}}; file_info {{path: exact path returned by file_search}}.
 File search is limited to Desktop, Documents and Downloads. Content search is opt-in and only safe text/code files are searched. Metadata and previews are available only for allowed ordinary files; secrets, credential files, hidden files and private keys are blocked. Never invent file paths, window titles or coordinates. Ask the user to search first when a path is not known.
-Never propose shell commands, PowerShell, scripts, arbitrary Python, software installation, file deletion, security changes, payments, unattended clicking, or unrestricted keyboard/mouse automation. Never claim a computer action happened before browser approval, a second visible local-terminal approval, and the actual result. The action plan will be validated server-side and cannot bypass either approval.
+Never propose shell commands, PowerShell, scripts, arbitrary Python, software installation, file deletion, security changes, payments, unattended clicking, or unrestricted keyboard/mouse automation. Never claim a computer action happened before its actual result. Read-only system status and filename-only search run without prompts; actions that affect the desktop or inspect file contents require one visible local-terminal approval. The action plan is validated server-side and cannot bypass those rules.
 ACTIVE SPECIALIST: {profile['name']}. {profile['instruction']}
 """
     else:
@@ -1051,12 +1329,12 @@ async def check_groq(_: str = Depends(require_auth)):
 async def health():
     groq_configured = bool(os.getenv("GROQ_API_KEY", "").strip())
     models = groq_model_chain() if groq_configured else []
-    return {"ok": True, "version": "4.4.2", "ai_configured": groq_configured, "ai_provider": "Groq" if groq_configured else None,
+    return {"ok": True, "version": "4.7.0", "ai_configured": groq_configured, "ai_provider": "Groq" if groq_configured else None,
             "ai_providers": ["groq"] if groq_configured else [], "ai_models": models,
             "groq_model": models[0] if models else None, "groq_fallback_count": max(0, len(models) - 1),
             "groq_cooldown_seconds": round(_groq_cooldown_remaining(), 1),
             "ai_agents": {key: {"name": value["name"], "model": agent_model(key), "reasoning_effort": value.get("reasoning_effort", "none")} for key, value in AGENT_PROFILES.items()},
-            "auth_configured": auth_is_configured(), "hosting": "render" if IS_RENDER else "local",
+            "auth_configured": auth_is_configured(), "totp_configured": totp_is_configured(), "hosting": "render" if IS_RENDER else "local",
             "workspace_persistent": bool(os.getenv("JARVIS_PERSISTENT_DIR"))}
 
 
@@ -1072,13 +1350,15 @@ async def login(body: LoginRequest, request: Request):
     if int(attempt.get("count", 0)) >= 8:
         login_attempts[source_ip] = attempt
         raise HTTPException(429, "Too many sign-in attempts. Try again in ten minutes.")
-    if not hmac.compare_digest(body.password, os.getenv("JARVIS_ADMIN_PASSWORD", "")):
+    password_ok = hmac.compare_digest(body.password, os.getenv("JARVIS_ADMIN_PASSWORD", ""))
+    mfa_ok = not totp_is_configured() or verify_totp_code(body.totp_code)
+    if not password_ok or not mfa_ok:
         attempt["count"] = int(attempt.get("count", 0)) + 1
         login_attempts[source_ip] = attempt
-        audit_event("login", status="denied", detail="Incorrect password")
-        raise HTTPException(401, "Incorrect password.")
+        audit_event("login", status="denied", detail="Incorrect password or authenticator code")
+        raise HTTPException(401, "Incorrect password or authenticator code.")
     login_attempts.pop(source_ip, None)
-    audit_event("login", status="success", detail="Owner signed in")
+    audit_event("login", status="success", detail="Owner signed in with MFA" if totp_is_configured() else "Owner signed in")
     return {"access_token": create_session_token(), "token_type": "bearer", "expires_in": SESSION_TTL_SECONDS}
 
 
@@ -1349,6 +1629,36 @@ async def companion_devices(_: str = Depends(require_auth)):
     return {"devices": rows}
 
 
+@app.post("/api/companion/snapshot")
+async def receive_companion_snapshot(body: dict[str, Any], authorization: str | None = Header(default=None)):
+    """Receive a metadata-only snapshot from the paired companion using its device token."""
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Companion device authorization is required.")
+    match = find_device_by_token(authorization[7:].strip())
+    if not match:
+        raise HTTPException(401, "Invalid or revoked companion token.")
+    device_id, device = match
+    snapshot = sanitize_companion_snapshot(body)
+    encoded_size = len(json.dumps(snapshot, ensure_ascii=False).encode("utf-8"))
+    if encoded_size > 3_500_000:
+        raise HTTPException(413, "The cached PC snapshot is too large to sync.")
+    save_device_snapshot(device_id, snapshot)
+    audit_event("computer_snapshot_synced", status="success", detail=f"{device.get('name', 'Computer')} · {snapshot['file_count']} file metadata records")
+    return {"ok": True, "captured_at": snapshot["captured_at"], "file_count": snapshot["file_count"]}
+
+
+@app.get("/api/companion/snapshot/{device_id}")
+async def get_companion_snapshot(device_id: str, _: str = Depends(require_auth)):
+    devices = load_devices()
+    info = devices.get(device_id)
+    if not info or info.get("revoked"):
+        raise HTTPException(404, "Paired computer not found.")
+    snapshot = load_device_snapshot(device_id)
+    if not snapshot:
+        return {"available": False, "message": "No saved PC snapshot is available yet. Start the companion while the computer is on and connected."}
+    return {"available": True, "online": device_id in active_sockets, "snapshot": snapshot}
+
+
 @app.post("/api/companion/revoke")
 async def revoke_companion(body: RevokeRequest, _: str = Depends(require_auth)):
     devices = load_devices()
@@ -1356,6 +1666,9 @@ async def revoke_companion(body: RevokeRequest, _: str = Depends(require_auth)):
         raise HTTPException(404, "Paired device not found.")
     devices[body.device_id]["revoked"] = True
     save_devices(devices)
+    await stop_remote_session(body.device_id, "Device access revoked")
+    with contextlib.suppress(OSError):
+        snapshot_path_for_device(body.device_id).unlink(missing_ok=True)
     connection = active_sockets.pop(body.device_id, None)
     if connection:
         try:
@@ -1372,28 +1685,225 @@ async def send_companion_command(body: CompanionCommandRequest, _: str = Depends
     info = devices.get(body.device_id)
     if not info or info.get("revoked"):
         raise HTTPException(404, "This computer is not paired. Pair it again from the companion panel.")
+    action, params = normalize_action(body.action, body.params)
+    return await dispatch_companion_command(body.device_id, action, params)
+
+
+def remote_ice_servers(device_id: str) -> tuple[list[dict[str, Any]], bool]:
+    """Build public STUN + short-lived TURN credentials for one approved session."""
+    stun_urls = [item.strip() for item in os.getenv("STUN_URLS", "stun:stun.l.google.com:19302").split(",") if item.strip()]
+    turn_urls_raw = os.getenv("TURN_URLS", "").strip()
+    if not turn_urls_raw:
+        domain = os.getenv("JARVIS_DOMAIN", "").strip()
+        if domain and domain != "jarvis.example.com":
+            turn_urls_raw = f"turn:{domain}:3478?transport=udp,turn:{domain}:3478?transport=tcp"
+    turn_urls = [item.strip() for item in turn_urls_raw.split(",") if item.strip()]
+    ice_servers: list[dict[str, Any]] = []
+    if stun_urls:
+        ice_servers.append({"urls": stun_urls})
+
+    shared_secret = os.getenv("TURN_SHARED_SECRET", "").strip()
+    turn_configured = bool(turn_urls and len(shared_secret) >= 32)
+    if turn_configured:
+        expires = int(time.time()) + 600
+        username = f"{expires}:{device_id[:12]}"
+        credential = base64.b64encode(
+            hmac.new(shared_secret.encode("utf-8"), username.encode("utf-8"), hashlib.sha1).digest()
+        ).decode("ascii")
+        ice_servers.append({"urls": turn_urls, "username": username, "credential": credential})
+    return ice_servers, turn_configured
+
+
+@app.post("/api/companion/remote-session/start")
+async def start_remote_session(body: RemoteSessionStartRequest, _: str = Depends(require_remote_auth)):
+    if not totp_is_configured():
+        raise HTTPException(503, "Remote access is disabled until you configure JARVIS_TOTP_SECRET and sign in with an authenticator code. See REMOTE_ACCESS.md.")
+    devices = load_devices()
+    device = devices.get(body.device_id)
+    if not device or device.get("revoked"):
+        raise HTTPException(404, "This computer is not paired or its access has been revoked.")
     connection = active_sockets.get(body.device_id)
     if not connection:
-        raise HTTPException(409, "Your computer is offline. Start the Windows companion and retry.")
-    action, params = normalize_action(body.action, body.params)
-    command_id = secrets.token_urlsafe(18)
-    future = asyncio.get_running_loop().create_future()
-    pending_commands[command_id] = future
-    summary = action if action not in {"open_app", "open_url"} else f"{action}: {params.get('app', params.get('url', ''))}"
-    audit_event("computer_action_requested", status="pending", detail=summary)
+        raise HTTPException(409, "The laptop is offline. It must be powered on and the JARVIS companion must be running to start remote access.")
+    existing = remote_session_for(body.device_id)
+    if existing and existing.get("status") in {"pending_local_approval", "active"}:
+        await stop_remote_session(body.device_id, "Replaced by a new remote session")
+    session_id = secrets.token_urlsafe(24)
+    now = time.time()
+    ice_servers, turn_configured = remote_ice_servers(body.device_id)
+    session = {
+        "session_id": session_id,
+        "mode": body.mode,
+        "status": "pending_local_approval",
+        "created_at": now,
+        "expires_at": now + REMOTE_SESSION_MAX_SECONDS,
+        "ice_servers": ice_servers,
+        "turn_configured": turn_configured,
+        "offer_sent": False,
+    }
+    active_remote_sessions[body.device_id] = session
+    remote_expiry_tasks[body.device_id] = asyncio.create_task(
+        expire_remote_session_after(body.device_id, session_id, session["expires_at"])
+    )
     try:
-        await connection.send_json({"type": "command", "command_id": command_id, "action": action, "params": params})
-        result = await asyncio.wait_for(future, timeout=COMMAND_TIMEOUT_SECONDS)
-        audit_event("computer_action_result", status="success" if result.get("ok") else "declined_or_failed", detail=summary)
-        return result
-    except asyncio.TimeoutError:
-        audit_event("computer_action_result", status="timeout", detail=summary)
-        raise HTTPException(504, "No result received. The companion may have declined the task or timed out.")
-    except (WebSocketDisconnect, RuntimeError):
-        audit_event("computer_action_result", status="disconnected", detail=summary)
-        raise HTTPException(409, "The computer disconnected before completing the task.")
+        await connection.send_json({
+            "type": "remote_session_request",
+            "session_id": session_id,
+            "mode": body.mode,
+            "expires_at": session["expires_at"],
+            "device_name": str(device.get("name", "Your computer"))[:80],
+            "ice_servers": ice_servers,
+        })
+    except Exception as exc:
+        active_remote_sessions.pop(body.device_id, None)
+        expiry_task = remote_expiry_tasks.pop(body.device_id, None)
+        if expiry_task:
+            expiry_task.cancel()
+        raise HTTPException(409, "Could not contact the laptop companion. Check that it is connected and retry.") from exc
+    audit_event("remote_session_requested", status="pending_local_approval", detail=f"{body.mode} · {device.get('name', 'Computer')}")
+    return {"ok": True, "session_id": session_id, "mode": body.mode, "status": "pending_local_approval", "expires_in": REMOTE_SESSION_MAX_SECONDS,
+            "ice_servers": ice_servers, "turn_configured": turn_configured}
+
+
+@app.get("/api/companion/remote-session/{device_id}")
+async def get_remote_session_status(device_id: str, _: str = Depends(require_remote_auth)):
+    devices = load_devices()
+    if not devices.get(device_id) or devices[device_id].get("revoked"):
+        raise HTTPException(404, "This computer is not paired or its access has been revoked.")
+    session = remote_session_for(device_id)
+    if session and session.get("status") == "expired":
+        connection = active_sockets.get(device_id)
+        if connection:
+            try:
+                await connection.send_json({"type": "remote_session_stop", "session_id": session.get("session_id"), "reason": "Session time limit reached"})
+            except Exception:
+                pass
+        await close_remote_viewers(device_id, "Remote session expired")
+        audit_event("remote_session_expired", status="expired", detail=str(device_id)[:12])
+    if not session:
+        return {"status": "inactive"}
+    return {
+        "status": session.get("status", "inactive"),
+        "mode": session.get("mode"),
+        "session_id": session.get("session_id"),
+        "expires_at": session.get("expires_at"),
+        "remaining_seconds": max(0, int(float(session.get("expires_at", 0)) - time.time())),
+    }
+
+
+@app.post("/api/companion/remote-session/stop")
+async def end_remote_session(body: RemoteSessionStopRequest, _: str = Depends(require_auth)):
+    session = remote_session_for(body.device_id)
+    if not session or not hmac.compare_digest(str(session.get("session_id", "")), body.session_id):
+        raise HTTPException(404, "That remote session is no longer active.")
+    await stop_remote_session(body.device_id)
+    return {"ok": True, "status": "stopped"}
+
+
+@app.post("/api/companion/remote-action")
+async def remote_control_action(body: RemoteActionRequest, _: str = Depends(require_remote_auth)):
+    devices = load_devices()
+    device = devices.get(body.device_id)
+    if not device or device.get("revoked"):
+        raise HTTPException(404, "This computer is not paired or its access has been revoked.")
+    session = remote_session_for(body.device_id)
+    if not session or session.get("status") != "active" or session.get("mode") != "control" or not hmac.compare_digest(str(session.get("session_id", "")), body.session_id):
+        raise HTTPException(403, "An approved, active remote-control session on the laptop is required.")
+    if body.action not in REMOTE_CONTROL_ACTIONS:
+        raise HTTPException(403, "This action is not allowed during a remote-control session.")
+    last_action = remote_action_last_at.get(body.session_id, 0.0)
+    now = time.time()
+    if now - last_action < 0.06:
+        raise HTTPException(429, "Remote input is arriving too quickly. Slow down and try again.")
+    remote_action_last_at[body.session_id] = now
+    action, params = normalize_action(body.action, body.params)
+    return await dispatch_companion_command(body.device_id, action, params, origin="remote_control", session_id=body.session_id)
+
+
+@app.websocket("/ws/remote-view/{device_id}")
+async def remote_view_socket(websocket: WebSocket, device_id: str):
+    await websocket.accept()
+    viewer_registered = False
+    try:
+        if not re.fullmatch(r"[a-f0-9]{32}", device_id):
+            await websocket.close(code=4404, reason="Unknown device")
+            return
+        origin = websocket.headers.get("origin", "")
+        host = websocket.headers.get("host", "")
+        if not origin or urlparse(origin).netloc.lower() != host.lower():
+            await websocket.close(code=4403, reason="Cross-origin remote viewer rejected")
+            return
+        try:
+            auth_message = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+        except asyncio.TimeoutError:
+            await websocket.close(code=4401, reason="Authentication timeout")
+            return
+        token = str(auth_message.get("token", "")) if isinstance(auth_message, dict) else ""
+        if not totp_is_configured() or not verify_session_token(token, require_mfa=True):
+            await websocket.close(code=4401, reason="Password + authenticator sign-in required")
+            return
+        devices = load_devices()
+        if not devices.get(device_id) or devices[device_id].get("revoked"):
+            await websocket.close(code=4404, reason="Device not paired")
+            return
+        session = remote_session_for(device_id)
+        if not session or session.get("status") != "active":
+            await websocket.close(code=4403, reason="Laptop has not approved remote viewing")
+            return
+        if remote_viewers.get(device_id):
+            await websocket.close(code=4409, reason="A browser is already viewing this laptop")
+            return
+        remote_viewers.setdefault(device_id, set()).add(websocket)
+        viewer_registered = True
+        await websocket.send_json({"type": "ready", "mode": session.get("mode"), "expires_at": session.get("expires_at"),
+                                   "transport": "webrtc", "turn_configured": bool(session.get("turn_configured"))})
+        while True:
+            raw_message = await websocket.receive_text()
+            if len(raw_message) > MAX_REMOTE_SIGNAL_SDP_CHARS + 1024:
+                await websocket.close(code=4400, reason="Remote signaling payload too large")
+                return
+            try:
+                message = json.loads(raw_message)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(message, dict) or message.get("type") != "webrtc_offer":
+                continue
+            current = remote_session_for(device_id)
+            sdp = message.get("sdp")
+            if (not current or current.get("status") != "active"
+                    or not hmac.compare_digest(str(current.get("session_id", "")), str(message.get("session_id", "")))
+                    or current.get("offer_sent")
+                    or not isinstance(sdp, str) or not sdp.startswith("v=") or len(sdp) > MAX_REMOTE_SIGNAL_SDP_CHARS):
+                await websocket.send_json({"type": "webrtc_error", "message": "Invalid, repeated or expired WebRTC offer."})
+                continue
+            companion = active_sockets.get(device_id)
+            if not companion:
+                await websocket.send_json({"type": "webrtc_error", "message": "The laptop companion disconnected."})
+                continue
+            try:
+                await asyncio.wait_for(companion.send_json({
+                    "type": "webrtc_offer", "session_id": current["session_id"], "sdp": sdp,
+                }), timeout=8)
+                current["offer_sent"] = True
+            except Exception:
+                await websocket.send_json({"type": "webrtc_error", "message": "Could not forward the WebRTC offer to the laptop."})
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        try:
+            await websocket.close(code=1011, reason="Remote viewer error")
+        except Exception:
+            pass
     finally:
-        pending_commands.pop(command_id, None)
+        viewers = remote_viewers.get(device_id)
+        if viewers:
+            viewers.discard(websocket)
+            if not viewers:
+                remote_viewers.pop(device_id, None)
+        if viewer_registered and not remote_viewers.get(device_id):
+            session = remote_session_for(device_id)
+            if session and session.get("status") == "active":
+                await stop_remote_session(device_id, "Browser viewer disconnected")
 
 
 @app.websocket("/ws/companion")
@@ -1435,6 +1945,41 @@ async def companion_socket(websocket: WebSocket):
                 if future and not future.done():
                     future.set_result({"ok": bool(message.get("ok")), "message": str(message.get("message", "No details returned."))[:1000],
                                        "data": message.get("data") if isinstance(message.get("data"), dict) else {}})
+            elif message.get("type") == "remote_session_response":
+                session = active_remote_sessions.get(device_id)
+                session_id = str(message.get("session_id", ""))
+                if session and hmac.compare_digest(str(session.get("session_id", "")), session_id) and session.get("status") == "pending_local_approval":
+                    accepted = bool(message.get("accepted"))
+                    session["status"] = "active" if accepted else "denied"
+                    session["approved_at"] = time.time() if accepted else None
+                    audit_event("remote_session_local_approval", status="approved" if accepted else "denied", detail=f"{session.get('mode', 'view')} · {device_id[:12]}")
+            elif message.get("type") == "webrtc_answer":
+                session = remote_session_for(device_id)
+                sdp = message.get("sdp")
+                if (session and session.get("status") == "active" and session.get("offer_sent")
+                        and hmac.compare_digest(str(session.get("session_id", "")), str(message.get("session_id", "")))
+                        and isinstance(sdp, str) and sdp.startswith("v=") and len(sdp) <= MAX_REMOTE_SIGNAL_SDP_CHARS):
+                    relay_message = {"type": "webrtc_answer", "session_id": session["session_id"], "sdp": sdp}
+                    for viewer in list(remote_viewers.get(device_id, set())):
+                        try:
+                            await asyncio.wait_for(viewer.send_json(relay_message), timeout=8)
+                        except Exception:
+                            remote_viewers.get(device_id, set()).discard(viewer)
+            elif message.get("type") == "webrtc_error":
+                session = remote_session_for(device_id)
+                if session and hmac.compare_digest(str(session.get("session_id", "")), str(message.get("session_id", ""))) and session.get("status") == "active":
+                    safe_message = str(message.get("message", "WebRTC negotiation failed"))[:160]
+                    for viewer in list(remote_viewers.get(device_id, set())):
+                        try:
+                            await viewer.send_json({"type": "webrtc_error", "message": safe_message})
+                        except Exception:
+                            remote_viewers.get(device_id, set()).discard(viewer)
+            elif message.get("type") == "remote_screen_error":
+                session = active_remote_sessions.get(device_id)
+                if session and hmac.compare_digest(str(session.get("session_id", "")), str(message.get("session_id", ""))) and session.get("status") == "active":
+                    session["status"] = "screen_error"
+                    await close_remote_viewers(device_id, "Screen capture failed on the laptop")
+                    audit_event("remote_screen_capture", status="error", detail=str(message.get("message", "Capture failed"))[:120])
             elif message.get("type") == "heartbeat":
                 await websocket.send_json({"type": "heartbeat_ack"})
     except WebSocketDisconnect:
@@ -1448,4 +1993,9 @@ async def companion_socket(websocket: WebSocket):
         if device_id and active_sockets.get(device_id) is websocket:
             active_sockets.pop(device_id, None)
             device_activity[device_id] = time.time()
+            session = active_remote_sessions.get(device_id)
+            if session and session.get("status") in {"pending_local_approval", "active"}:
+                session["status"] = "disconnected"
+                session["ended_at"] = time.time()
+            await close_remote_viewers(device_id, "Laptop companion disconnected")
             audit_event("companion_disconnected", status="offline", detail=device_id[:12])

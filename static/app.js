@@ -1,6 +1,15 @@
 const $ = id => document.getElementById(id);
 let authToken = sessionStorage.getItem('jarvis_token') || '';
+let remoteSocket = null;
+let remotePeerConnection = null;
+let remoteSession = null;
+let remotePollCancelled = false;
+let remoteScreenSize = { width: 1, height: 1 };
 let selectedDeviceId = '';
+let selectedDeviceOnline = false;
+let currentSnapshot = null;
+let currentSnapshotDeviceId = '';
+let deviceOnlineMap = {};
 let latestAnalysis = null;
 let availableWindows = [];
 let conversations = readConversations();
@@ -103,12 +112,12 @@ function showApp() {
   if (!activeConversationId || !activeConversation()) createConversation(); else renderConversation();
   renderHistoryList(); loadHealth();
 }
-function signOut() { authToken = ''; sessionStorage.removeItem('jarvis_token'); $('appShell').hidden = true; $('loginScreen').hidden = false; $('loginPassword').value = ''; }
+function signOut() { remotePollCancelled = true; if (remotePeerConnection) { try { remotePeerConnection.close(); } catch {} remotePeerConnection = null; } if (remoteSession && selectedDeviceId && authToken) { fetch('/api/companion/remote-session/stop', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${authToken}` }, body: JSON.stringify({ device_id: selectedDeviceId, session_id: remoteSession.session_id }) }).catch(() => {}); } if (remoteSocket) { try { remoteSocket.close(); } catch {} remoteSocket = null; } remoteSession = null; authToken = ''; sessionStorage.removeItem('jarvis_token'); $('appShell').hidden = true; $('loginScreen').hidden = false; $('loginPassword').value = ''; }
 $('loginForm').addEventListener('submit', async event => {
   event.preventDefault(); $('loginError').textContent = 'Verifying secure session…';
   try {
-    const data = await rawApi('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('loginPassword').value }) });
-    authToken = data.access_token; sessionStorage.setItem('jarvis_token', authToken); $('loginError').textContent = ''; showApp(); await refreshDevices();
+    const data = await rawApi('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: $('loginPassword').value, totp_code: $('loginTotp').value.trim() || null }) });
+    authToken = data.access_token; sessionStorage.setItem('jarvis_token', authToken); $('loginPassword').value = ''; $('loginTotp').value = ''; $('loginError').textContent = ''; showApp(); await refreshDevices();
   } catch (error) { $('loginError').textContent = error.message; }
 });
 $('logoutBtn').onclick = signOut;
@@ -246,7 +255,7 @@ function renderStoredMessage(message) {
   const box = addMessage(message.role, message.content || '', { ai: message.ai });
   if (message.role === 'assistant' && message.kind === 'task_plan') {
     const note = document.createElement('div'); note.className = 'reference-note';
-    note.textContent = 'Saved plan for reference only. Send this request again to generate a fresh plan and approval flow.'; box.append(note);
+    note.textContent = 'Saved plan for reference only. Send this request again to generate a fresh plan and action flow.'; box.append(note);
   }
   return box;
 }
@@ -268,8 +277,40 @@ function actionLabel(action, params = {}) {
   const names = { open_app: `Open ${params.app}`, open_url: `Open ${params.url}`, system_info: 'Read PC system information',
     type_text: `Type text in Notepad (${(params.text || '').length} characters)`, press_key: `Press ${params.key}`,
     mouse_move: `Move pointer to (${params.x}, ${params.y})`, mouse_click: `One left-click at (${params.x}, ${params.y})`,
-    window_list: 'List visible windows', window_focus: `Focus ${params.title}`, window_minimize: `Minimize ${params.title}`, window_restore: `Restore ${params.title}` };
+    file_search: `Search PC files for ${params.query || ''}`, file_info: `Inspect ${params.path || 'selected file'}`, window_list: 'List visible windows', window_focus: `Focus ${params.title}`, window_minimize: `Minimize ${params.title}`, window_restore: `Restore ${params.title}` };
   return names[action] || 'Approved computer action';
+}
+function formatUptime(seconds) {
+  if (seconds == null || seconds === '' || !Number.isFinite(Number(seconds))) return 'Not reported';
+  const total = Math.max(0, Math.floor(Number(seconds)));
+  const days = Math.floor(total / 86400), hours = Math.floor((total % 86400) / 3600), minutes = Math.floor((total % 3600) / 60);
+  return `${days}d ${hours}h ${minutes}m`;
+}
+function renderSystemInfo(host, data) {
+  if (!host || !data) return;
+  const card = document.createElement('div'); card.className = 'system-info-card';
+  const heading = document.createElement('b'); heading.textContent = 'PC system information'; card.append(heading);
+  const facts = [
+    ['Operating system', [data.os, data.os_edition].filter(Boolean).join(' · ') || 'Not reported'],
+    ['Version / build', data.os_version || 'Not reported'],
+    ['Computer name', data.hostname || 'Not reported'],
+    ['Processor', data.cpu_name || 'Not reported'],
+    ['CPU cores / threads', `${data.cpu_physical_cores ?? '—'} cores / ${data.cpu_logical_cores ?? '—'} threads`],
+    ['CPU usage', Number.isFinite(Number(data.cpu_percent)) ? `${data.cpu_percent}%` : 'Not reported'],
+    ['CPU frequency', data.cpu_frequency_mhz != null ? `${data.cpu_frequency_mhz} MHz` : 'Not reported'],
+    ['Memory', data.ram_total_gb != null ? `${data.ram_used_gb ?? '—'} GB used / ${data.ram_total_gb} GB total (${data.ram_percent ?? '—'}%)` : 'Not reported'],
+    ['Architecture', [data.machine, data.architecture].filter(Boolean).join(' · ') || 'Not reported'],
+    ['Uptime', formatUptime(data.uptime_seconds)],
+    ['Battery', data.battery_percent == null ? 'Not available' : `${data.battery_percent}%${data.battery_plugged ? ' · plugged in' : ''}`],
+  ];
+  const grid = document.createElement('div'); grid.className = 'system-info-grid';
+  facts.forEach(([label, value]) => { const item = document.createElement('div'); item.className = 'system-info-fact'; const key = document.createElement('small'); key.textContent = label; const val = document.createElement('span'); val.textContent = value; item.append(key, val); grid.append(item); });
+  card.append(grid);
+  if (Array.isArray(data.disks) && data.disks.length) {
+    const diskTitle = document.createElement('small'); diskTitle.className = 'system-info-subtitle'; diskTitle.textContent = 'Storage volumes'; card.append(diskTitle);
+    data.disks.forEach(disk => { const row = document.createElement('div'); row.className = 'system-disk-row'; const name = document.createElement('b'); name.textContent = `${disk.mount || 'Drive'} · ${disk.filesystem || 'Volume'}`; const usage = document.createElement('span'); usage.textContent = `${disk.used_gb ?? '—'} / ${disk.total_gb ?? '—'} GB used · ${disk.percent ?? '—'}%`; row.append(name, usage); card.append(row); });
+  }
+  host.append(card);
 }
 function renderActionResult(parent, result) {
   const block = document.createElement('div'); block.className = 'action-result'; block.textContent = `${result.ok ? 'Completed: ' : 'Not completed: '}${result.message || 'No result returned.'}`; parent.append(block);
@@ -278,29 +319,32 @@ function renderActionResult(parent, result) {
     const empty = document.createElement('option'); empty.value = ''; empty.textContent = availableWindows.length ? 'Choose a visible window' : 'No titled windows found'; $('windowSelect').append(empty);
     availableWindows.forEach(title => { const option = document.createElement('option'); option.value = title; option.textContent = title; $('windowSelect').append(option); });
   }
-  if (result.data && Object.keys(result.data).length) { const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); parent.append(pre); }
+  if (result.data && Object.keys(result.data).length) {
+    if (result.data.cpu_name || result.data.ram_total_gb || result.data.disks) renderSystemInfo(parent, result.data);
+    else { const pre = document.createElement('pre'); pre.textContent = JSON.stringify(result.data, null, 2); parent.append(pre); }
+  }
   return block;
 }
 function showActionSuggestion(box, result) {
-  const btn = document.createElement('button'); btn.className = 'primary inline-action'; btn.textContent = 'Review and request on my computer';
-  btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Waiting for your computer…'; try { renderActionResult(box, await requestCompanionAction(result.action, result.params || {})); } catch (error) { const note = document.createElement('div'); note.className = 'action-result'; note.textContent = error.message; box.append(note); } finally { btn.disabled = false; btn.textContent = 'Review and request on my computer'; } };
+  const btn = document.createElement('button'); btn.className = 'primary inline-action'; btn.textContent = 'Run on my computer';
+  btn.onclick = async () => { btn.disabled = true; btn.textContent = 'Waiting for your computer…'; try { renderActionResult(box, await requestCompanionAction(result.action, result.params || {})); } catch (error) { const note = document.createElement('div'); note.className = 'action-result'; note.textContent = error.message; box.append(note); } finally { btn.disabled = false; btn.textContent = 'Run on my computer'; } };
   box.append(btn);
 }
 function renderTaskPlan(box, result) {
-  const intro = document.createElement('p'); intro.className = 'plan-intro'; intro.textContent = `${result.message} Each step must be approved separately, in order.`; box.append(intro);
+  const intro = document.createElement('p'); intro.className = 'plan-intro'; intro.textContent = `${result.message} Run each step in order; the companion asks for local approval only when needed.`; box.append(intro);
   const list = document.createElement('div'); list.className = 'plan-list';
   result.steps.forEach((step, index) => {
     const card = document.createElement('div'); card.className = 'plan-step';
     const number = document.createElement('span'); number.className = 'step-number'; number.textContent = String(index + 1);
     const details = document.createElement('div'); details.className = 'step-details';
     const label = document.createElement('b'); label.textContent = actionLabel(step.action, step.params);
-    const state = document.createElement('small'); state.textContent = index === 0 ? 'Ready for your approval' : 'Waiting for previous step'; details.append(label, state);
-    const button = document.createElement('button'); button.className = 'secondary step-button'; button.textContent = 'Review step'; button.disabled = index !== 0;
+    const state = document.createElement('small'); state.textContent = index === 0 ? 'Ready to run' : 'Waiting for previous step'; details.append(label, state);
+    const button = document.createElement('button'); button.className = 'secondary step-button'; button.textContent = 'Run step'; button.disabled = index !== 0;
     button.onclick = async () => {
-      button.disabled = true; button.textContent = 'Waiting…'; state.textContent = 'Waiting for browser and local approval';
+      button.disabled = true; button.textContent = 'Waiting…'; state.textContent = 'Waiting for local approval when this step needs it';
       try {
         const outcome = await requestCompanionAction(step.action, step.params || {}); state.textContent = outcome.ok ? 'Completed' : 'Declined or failed'; state.className = outcome.ok ? 'step-success' : 'step-failed'; renderActionResult(card, outcome);
-        if (outcome.ok) { const next = list.children[index + 1]; if (next) { next.querySelector('button').disabled = false; next.querySelector('.step-details small').textContent = 'Ready for your approval'; } }
+        if (outcome.ok) { const next = list.children[index + 1]; if (next) { next.querySelector('button').disabled = false; next.querySelector('.step-details small').textContent = 'Ready to run'; } }
         else state.textContent += ' · Later steps remain locked'; button.textContent = outcome.ok ? 'Completed' : 'Finished';
       } catch (error) { state.textContent = error.message; state.className = 'step-failed'; button.disabled = false; button.textContent = 'Try again'; }
     };
@@ -378,7 +422,7 @@ $('themeToggle').onclick = () => { const next = document.documentElement.dataset
 function setPanel(name) {
   document.querySelectorAll('.nav').forEach(button => button.classList.toggle('active', button.dataset.panel === name));
   document.querySelectorAll('.panel').forEach(panel => panel.classList.toggle('active', panel.id === `${name}Panel`));
-  const titles = { chat: 'JARVIS AI v4.4.2', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
+  const titles = { chat: 'JARVIS AI v4.7.0', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
   $('pageTitle').textContent = titles[name] || 'JARVIS'; if (name === 'chat') updateAgentChrome(); $('breadcrumb').textContent = name === 'chat' ? 'JARVIS AI / PERSONAL WORKSPACE' : `WORKSPACE / ${String(name).toUpperCase()}`; if (window.innerWidth <= 760) setSidebarOpen(false);
   if (name === 'files') loadFiles(); if (name === 'system') loadSystem(); if (name === 'companion') refreshDevices(); if (name === 'activity') loadAudit();
 }
@@ -394,10 +438,166 @@ async function loadHealth() {
     if (!data.auth_configured) $('loginError').textContent = 'Owner setup required: set JARVIS_ADMIN_PASSWORD and JARVIS_SECRET_KEY in Render Environment.';
   } catch { $('providerStatus').textContent = 'Provider status unavailable'; $('providerLed').style.background = 'var(--amber)'; }
 }
+function closeRemoteViewerUi(message = 'Remote session ended.') {
+  if (remoteSocket) { try { remoteSocket.close(); } catch {} remoteSocket = null; }
+  if (remotePeerConnection) { try { remotePeerConnection.close(); } catch {} remotePeerConnection = null; }
+  remoteSession = null;
+  const video = $('remoteScreen'); if (video) { try { video.pause(); } catch {} video.srcObject = null; video.hidden = true; }
+  const placeholder = $('remoteScreenPlaceholder'); if (placeholder) { placeholder.hidden = false; placeholder.textContent = 'Your laptop screen will appear here after local approval.'; }
+  const start = $('startRemoteSession'); if (start) start.disabled = !selectedDeviceOnline;
+  const stop = $('stopRemoteSession'); if (stop) stop.disabled = true;
+  const send = $('remoteSendText'); if (send) send.disabled = true;
+  const status = $('remoteStatus'); if (status) status.textContent = message;
+}
+async function remoteAction(action, params = {}) {
+  if (!remoteSession || remoteSession.mode !== 'control') throw new Error('Start and locally approve a remote-control session first.');
+  return api('/api/companion/remote-action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: selectedDeviceId, session_id: remoteSession.session_id, action, params }) });
+}
+function waitForIceGatheringComplete(peer, timeoutMs = 20000) {
+  if (peer.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { cleanup(); reject(new Error('ICE gathering timed out. Check the configured STUN/TURN server and firewall.')); }, timeoutMs);
+    const onChange = () => {
+      if (peer.iceGatheringState === 'complete') { cleanup(); resolve(); }
+    };
+    const cleanup = () => { clearTimeout(timer); peer.removeEventListener('icegatheringstatechange', onChange); };
+    peer.addEventListener('icegatheringstatechange', onChange);
+  });
+}
+async function connectRemoteViewer(session, iceServers = []) {
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const socket = new WebSocket(`${protocol}//${location.host}/ws/remote-view/${encodeURIComponent(selectedDeviceId)}`);
+  remoteSocket = socket;
+  socket.addEventListener('open', () => socket.send(JSON.stringify({ token: authToken })));
+  socket.addEventListener('message', async event => {
+    let message; try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === 'ready') {
+      $('remoteStatus').textContent = `Laptop approved · establishing encrypted WebRTC video · session expires in 10 minutes.${message.turn_configured ? '' : ' TURN is not configured; some networks may block the direct connection.'}`;
+      try {
+        const peer = new RTCPeerConnection({ iceServers: Array.isArray(iceServers) ? iceServers : [] });
+        remotePeerConnection = peer;
+        peer.addTransceiver('video', { direction: 'recvonly' });
+        peer.addEventListener('track', event => {
+          const video = $('remoteScreen');
+          video.srcObject = event.streams?.[0] || new MediaStream([event.track]);
+          video.onloadedmetadata = () => { remoteScreenSize = { width: video.videoWidth || 1, height: video.videoHeight || 1 }; };
+          video.hidden = false;
+          $('remoteScreenPlaceholder').hidden = true;
+          video.play().catch(() => { $('remoteStatus').textContent = 'Video is ready. Press play in the screen preview if your browser blocked autoplay.'; });
+        });
+        peer.addEventListener('connectionstatechange', () => {
+          if (peer.connectionState === 'connected') $('remoteStatus').textContent = 'Connected · encrypted WebRTC screen stream · approved remote actions are available.';
+          else if (peer.connectionState === 'failed') $('remoteStatus').textContent = 'WebRTC connection failed. Check TURN configuration and the VPS firewall.';
+          else if (peer.connectionState === 'disconnected') $('remoteStatus').textContent = 'WebRTC connection interrupted. Trying to recover…';
+        });
+        peer.addEventListener('iceconnectionstatechange', () => {
+          if (peer.iceConnectionState === 'failed') $('remoteStatus').textContent = 'ICE connection failed. A working TURN server is usually required across restrictive networks.';
+        });
+        const offer = await peer.createOffer();
+        await peer.setLocalDescription(offer);
+        await waitForIceGatheringComplete(peer);
+        if (socket.readyState !== WebSocket.OPEN || remoteSession?.session_id !== session.session_id) return;
+        socket.send(JSON.stringify({ type: 'webrtc_offer', session_id: session.session_id, sdp: peer.localDescription.sdp }));
+      } catch (error) {
+        $('remoteStatus').textContent = `Could not start WebRTC: ${error.message}`;
+      }
+      return;
+    }
+    if (message.type === 'webrtc_answer' && message.session_id === session.session_id) {
+      try {
+        if (!remotePeerConnection || !message.sdp) throw new Error('The laptop returned an invalid WebRTC answer.');
+        await remotePeerConnection.setRemoteDescription({ type: 'answer', sdp: message.sdp });
+      } catch (error) { $('remoteStatus').textContent = `WebRTC negotiation failed: ${error.message}`; }
+      return;
+    }
+    if (message.type === 'webrtc_error') {
+      $('remoteStatus').textContent = `WebRTC error: ${message.message || 'negotiation failed'}`;
+    }
+  });
+  socket.addEventListener('close', event => {
+    if (remoteSocket === socket) closeRemoteViewerUi(event.reason || 'Remote screen connection closed. Start a new session to reconnect.');
+  });
+  socket.addEventListener('error', () => { $('remoteStatus').textContent = 'Remote signaling connection failed. Check the JARVIS server connection and try again.'; });
+}
+
+async function startRemoteSession() {
+  if (!selectedDeviceId) { $('remoteStatus').textContent = 'Select a paired laptop first.'; return; }
+  if (!selectedDeviceOnline) { $('remoteStatus').textContent = 'The laptop is offline. Start the companion on the laptop before requesting remote access.'; return; }
+  const start = $('startRemoteSession'); start.disabled = true;
+  const mode = $('remoteMode').value;
+  closeRemoteViewerUi('Sending remote-access request to the laptop…');
+  start.disabled = true;
+  try {
+    const created = await api('/api/companion/remote-session/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: selectedDeviceId, mode }) });
+    remoteSession = { session_id: created.session_id, mode };
+    $('stopRemoteSession').disabled = false;
+    $('remoteStatus').textContent = 'Waiting for approval in the visible JARVIS companion window on the laptop…';
+    remotePollCancelled = false;
+    for (let attempt = 0; attempt < 120 && !remotePollCancelled; attempt++) {
+      await new Promise(resolve => setTimeout(resolve, 1000));
+      const state = await api(`/api/companion/remote-session/${encodeURIComponent(selectedDeviceId)}`);
+      if (state.session_id !== created.session_id) throw new Error('Remote session was replaced or ended.');
+      if (state.status === 'active') {
+        remoteSession = { session_id: created.session_id, mode, expires_at: state.expires_at };
+        await connectRemoteViewer(remoteSession, created.ice_servers || []);
+        $('stopRemoteSession').disabled = false;
+        $('startRemoteSession').disabled = true;
+        $('remoteSendText').disabled = mode !== 'control';
+        $('remoteStatus').textContent = 'Approved on the laptop. Connecting to the live screen…';
+        return;
+      }
+      if (state.status === 'denied') throw new Error('The laptop user denied this remote-access request.');
+      if (['stopped', 'expired', 'disconnected', 'inactive'].includes(state.status)) throw new Error(`Remote session ended: ${state.status}.`);
+    }
+    if (!remotePollCancelled) throw new Error('No approval received. The request timed out.');
+  } catch (error) {
+    closeRemoteViewerUi(error.message);
+  } finally {
+    if (!remoteSession) start.disabled = !selectedDeviceOnline;
+  }
+}
+async function stopRemoteSession() {
+  remotePollCancelled = true;
+  const session = remoteSession;
+  if (session && selectedDeviceId) {
+    try { await api('/api/companion/remote-session/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: selectedDeviceId, session_id: session.session_id }) }); }
+    catch (error) { $('remoteStatus').textContent = error.message; }
+  }
+  closeRemoteViewerUi('Remote session stopped.');
+}
+$('startRemoteSession')?.addEventListener('click', startRemoteSession);
+$('stopRemoteSession')?.addEventListener('click', stopRemoteSession);
+$('remoteScreen')?.addEventListener('click', async event => {
+  $('remoteScreenWrap')?.focus();
+  if (!remoteSession || remoteSession.mode !== 'control') return;
+  const rect = event.currentTarget.getBoundingClientRect();
+  const x = Math.max(0, Math.min(remoteScreenSize.width - 1, Math.round((event.clientX - rect.left) * remoteScreenSize.width / rect.width)));
+  const y = Math.max(0, Math.min(remoteScreenSize.height - 1, Math.round((event.clientY - rect.top) * remoteScreenSize.height / rect.height)));
+  try { await remoteAction('mouse_click', { x, y }); } catch (error) { $('remoteStatus').textContent = error.message; }
+});
+$('remoteScreenWrap')?.addEventListener('keydown', async event => {
+  if (!remoteSession || remoteSession.mode !== 'control') return;
+  const keys = { Enter: 'ENTER', Tab: 'TAB', Escape: 'ESC', ArrowUp: 'UP', ArrowDown: 'DOWN', ArrowLeft: 'LEFT', ArrowRight: 'RIGHT', F5: 'F5' };
+  let key = keys[event.key];
+  if (event.ctrlKey && event.key.toLowerCase() === 'l') key = 'CTRL+L';
+  if (event.ctrlKey && event.key.toLowerCase() === 't') key = 'CTRL+T';
+  if (event.altKey && event.key === 'Tab') key = 'ALT+TAB';
+  if (!key) return;
+  event.preventDefault();
+  try { await remoteAction('press_key', { key, target_app: 'browser' }); } catch (error) { $('remoteStatus').textContent = error.message; }
+});
+$('remoteSendText')?.addEventListener('click', async () => {
+  const text = $('remoteText').value;
+  if (!text) return;
+  try { const result = await remoteAction('type_text', { text, target_app: 'notepad' }); $('remoteStatus').textContent = result.message || 'Text action sent.'; }
+  catch (error) { $('remoteStatus').textContent = error.message; }
+});
+
 async function refreshDevices() {
   if (!authToken) return; const list = $('deviceList');
   try {
     const result = await api('/api/companion/devices'); const devices = result.devices || []; list.replaceChildren(); $('deviceSelect').replaceChildren();
+    deviceOnlineMap = Object.fromEntries(devices.map(device => [device.device_id, Boolean(device.online)]));
     const empty = document.createElement('option'); empty.value = ''; empty.textContent = devices.length ? 'Select a computer' : 'No paired computer'; $('deviceSelect').append(empty);
     devices.forEach(device => {
       const option = document.createElement('option'); option.value = device.device_id; option.textContent = device.name; $('deviceSelect').append(option);
@@ -408,10 +608,38 @@ async function refreshDevices() {
       row.append(text, status, revoke); list.append(row);
     });
     if (!devices.some(device => device.device_id === selectedDeviceId)) selectedDeviceId = devices[0]?.device_id || '';
-    $('deviceSelect').value = selectedDeviceId; if (!devices.length) list.textContent = 'No devices paired yet. Generate a code above.';
+    $('deviceSelect').value = selectedDeviceId; selectedDeviceOnline = Boolean(deviceOnlineMap[selectedDeviceId]);
+    if (!devices.length) { list.textContent = 'No devices paired yet. Generate a code above.'; currentSnapshot = null; currentSnapshotDeviceId = ''; $('computerSnapshot').textContent = 'No paired computer.'; }
+    else await loadCachedSnapshot();
+    const remoteStart = $('startRemoteSession'); if (remoteStart && !remoteSession) remoteStart.disabled = !selectedDeviceOnline;
   } catch (error) { list.textContent = error.message; }
 }
-$('deviceSelect').onchange = () => { selectedDeviceId = $('deviceSelect').value; };
+async function loadCachedSnapshot() {
+  if (!selectedDeviceId) throw new Error('Select a paired computer first.');
+  const status = $('snapshotStatus'); if (status) status.textContent = 'Loading saved computer information…';
+  const result = await api(`/api/companion/snapshot/${encodeURIComponent(selectedDeviceId)}`);
+  currentSnapshot = result.available ? result.snapshot : null; currentSnapshotDeviceId = selectedDeviceId;
+  selectedDeviceOnline = Boolean(result.online ?? deviceOnlineMap[selectedDeviceId]);
+  renderPcSnapshot(result);
+  return result;
+}
+function renderPcSnapshot(result) {
+  const host = $('computerSnapshot'); if (!host) return; host.replaceChildren();
+  if (!result?.available || !result.snapshot) {
+    const note = document.createElement('p'); note.className = 'small-note'; note.textContent = result?.message || 'No saved PC snapshot is available. Start the companion while the laptop is on and connected.'; host.append(note);
+    $('snapshotStatus').textContent = 'No snapshot saved yet.'; return;
+  }
+  const snap = result.snapshot; const intro = document.createElement('div'); intro.className = 'snapshot-heading';
+  const title = document.createElement('b'); title.textContent = `${snap.device_name || 'Your PC'} · ${selectedDeviceOnline ? 'currently online' : 'offline — showing saved data'}`;
+  const stamp = document.createElement('small'); stamp.textContent = `Last saved: ${snap.captured_at ? new Date(snap.captured_at).toLocaleString() : 'unknown'}`; intro.append(title, stamp); host.append(intro);
+  renderSystemInfo(host, snap.system || {});
+  const files = document.createElement('div'); files.className = 'snapshot-index-note';
+  files.textContent = `${snap.file_count || (snap.files || []).length} file metadata entries saved from ${(snap.searched_folders || []).join(', ') || 'approved folders'}.${snap.file_index_truncated ? ' The saved index reached its size/time limit.' : ''} File contents are not stored.`;
+  host.append(files);
+  $('snapshotStatus').textContent = selectedDeviceOnline ? 'Live PC is connected; saved snapshot shown below.' : 'PC is off or disconnected; saved snapshot is still available.';
+}
+$('deviceSelect').onchange = async () => { if (remoteSession) await stopRemoteSession(); selectedDeviceId = $('deviceSelect').value; selectedDeviceOnline = Boolean(deviceOnlineMap[selectedDeviceId]); currentSnapshot = null; currentSnapshotDeviceId = ''; if (selectedDeviceId) { try { await loadCachedSnapshot(); } catch (error) { $('computerSnapshot').textContent = error.message; } } };
+$('loadPcSnapshot').onclick = async () => { try { await loadCachedSnapshot(); } catch (error) { $('snapshotStatus').textContent = error.message; } };
 $('refreshDevices').onclick = refreshDevices;
 $('startPairing').onclick = async () => {
   const button = $('startPairing'); button.disabled = true;
@@ -426,25 +654,44 @@ async function revokeDevice(deviceId, name) {
 }
 async function requestCompanionAction(action, params = {}) {
   if (!selectedDeviceId) throw new Error('Select a paired computer first.');
-  const description = actionLabel(action, params);
-  if (!confirm(`Send this request to your computer?\n\n${description}\n\nYou must approve it again in the companion terminal.`)) throw new Error('Cancelled in browser.');
-  $('companionResult').textContent = 'Waiting for local approval on your computer…';
+  if (!selectedDeviceOnline && (action === 'system_info' || (action === 'file_search' && !params.search_contents))) {
+    if (!currentSnapshot || currentSnapshotDeviceId !== selectedDeviceId) await loadCachedSnapshot();
+    if (!currentSnapshot) throw new Error('The PC is offline and no saved snapshot is available yet. Start the companion once while the laptop is on and connected.');
+    if (action === 'system_info') {
+      $('companionResult').textContent = `Showing the last saved PC status from ${currentSnapshot.captured_at || 'an unknown time'}. The laptop is offline.`;
+      renderSystemInfo($('companionResult'), currentSnapshot.system || {});
+      return { ok: true, message: 'Showing the last saved PC status (offline snapshot).', data: currentSnapshot.system || {}, cached: true };
+    }
+    const query = String(params.query || '').trim().toLocaleLowerCase();
+    const folder = String(params.folder || 'all').toLowerCase();
+    const files = (currentSnapshot.files || []).filter(file => (folder === 'all' || String(file.folder).toLowerCase() === folder) && String(file.name || '').toLocaleLowerCase().includes(query)).slice(0, 100).map(file => ({ ...file, match_type: 'filename' }));
+    const cachedResult = { files, count: files.length, truncated: Boolean(currentSnapshot.file_index_truncated), cached: true, captured_at: currentSnapshot.captured_at };
+    $('companionResult').textContent = 'PC is offline. Searching the last saved filename index; file contents are not available.';
+    renderComputerFileResults(cachedResult);
+    return { ok: true, message: `Found ${files.length} result(s) in the saved offline index.`, data: cachedResult, cached: true };
+  }
+  if (!selectedDeviceOnline) throw new Error('Your computer is offline. Only saved PC information and filename metadata are available until it reconnects.');
+  const needsApproval = action !== 'system_info' && !(action === 'file_search' && !params.search_contents);
+  $('companionResult').textContent = needsApproval ? 'Waiting for one local approval in the companion terminal…' : 'Running a read-only request on your PC…';
   const result = await api('/api/companion/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: selectedDeviceId, action, params }) });
   $('companionResult').textContent = `${result.ok ? 'Completed: ' : 'Not completed: '}${result.message}`;
   if (result.data && Array.isArray(result.data.windows)) { availableWindows = result.data.windows; $('windowSelect').replaceChildren(); const empty = document.createElement('option'); empty.value = ''; empty.textContent = availableWindows.length ? 'Choose a visible window' : 'No titled windows found'; $('windowSelect').append(empty); availableWindows.forEach(title => { const option = document.createElement('option'); option.value = title; option.textContent = title; $('windowSelect').append(option); }); }
   if (action === 'file_search') renderComputerFileResults(result.data || {});
   if (action === 'file_info') renderComputerFileInfo(result.data || {});
-  if (result.data && Object.keys(result.data).length && !['file_search', 'file_info'].includes(action)) $('companionResult').textContent += `\n${JSON.stringify(result.data, null, 2)}`;
+  if (action === 'system_info' && result.data) { const target = $('companionResult'); renderSystemInfo(target, result.data); }
+  if (result.data && Object.keys(result.data).length && !['file_search', 'file_info', 'system_info'].includes(action)) $('companionResult').textContent += `\n${JSON.stringify(result.data, null, 2)}`;
   return result;
 }
 function renderComputerFileResults(data) {
   const host = $('computerFileResults'); if (!host) return; host.replaceChildren();
-  const summary = document.createElement('div'); summary.className = 'file-search-summary'; summary.textContent = `${data.count || 0} matching file(s) found${data.truncated ? ' · results limited for speed' : ''}.`; host.append(summary);
+  const summary = document.createElement('div'); summary.className = 'file-search-summary';
+  summary.textContent = `${data.count || 0} matching file(s) ${data.cached ? `from saved index · captured ${data.captured_at ? new Date(data.captured_at).toLocaleString() : 'at an unknown time'}` : 'found'}${data.truncated ? ' · results limited for speed' : ''}.`;
+  host.append(summary);
   if (!Array.isArray(data.files) || !data.files.length) { const empty = document.createElement('p'); empty.className = 'small-note'; empty.textContent = 'No matching files were found in the approved folders.'; host.append(empty); return; }
   data.files.forEach(file => {
     const row = document.createElement('div'); row.className = 'computer-file-row'; const info = document.createElement('div'); info.className = 'computer-file-info';
-    const name = document.createElement('b'); name.textContent = file.name; const meta = document.createElement('small'); meta.textContent = `${file.folder} · ${file.match_type === 'contents' ? 'content match' : 'filename match'} · ${file.extension} · ${Number(file.size_bytes || 0).toLocaleString()} bytes`; info.append(name, meta); if (file.snippet) { const snippet = document.createElement('small'); snippet.className = 'file-match-snippet'; snippet.textContent = file.snippet; info.append(snippet); }
-    const inspect = document.createElement('button'); inspect.type = 'button'; inspect.className = 'secondary'; inspect.textContent = 'Inspect'; inspect.onclick = async () => { inspect.disabled = true; inspect.textContent = 'Waiting…'; try { await requestCompanionAction('file_info', { path: file.path }); } catch (error) { $('companionResult').textContent = error.message; } finally { inspect.disabled = false; inspect.textContent = 'Inspect'; } };
+    const name = document.createElement('b'); name.textContent = file.name; const meta = document.createElement('small'); meta.textContent = `${file.folder} · ${file.match_type === 'contents' ? 'content match' : 'filename match'} · ${file.extension} · ${Number(file.size_bytes || 0).toLocaleString()} bytes · modified ${file.modified || 'unknown'}`; info.append(name, meta); if (file.snippet) { const snippet = document.createElement('small'); snippet.className = 'file-match-snippet'; snippet.textContent = file.snippet; info.append(snippet); }
+    const inspect = document.createElement('button'); inspect.type = 'button'; inspect.className = 'secondary'; inspect.textContent = data.cached && !selectedDeviceOnline ? 'PC offline' : 'Inspect'; inspect.disabled = Boolean(data.cached && !selectedDeviceOnline); inspect.onclick = async () => { inspect.disabled = true; inspect.textContent = 'Waiting…'; try { await requestCompanionAction('file_info', { path: file.path }); } catch (error) { $('companionResult').textContent = error.message; } finally { inspect.disabled = Boolean(data.cached && !selectedDeviceOnline); inspect.textContent = data.cached && !selectedDeviceOnline ? 'PC offline' : 'Inspect'; } };
     row.append(info, inspect); host.append(row);
   });
 }
@@ -457,7 +704,25 @@ function renderComputerFileInfo(data) {
   if (data.content_preview_available && data.preview) { const ask = document.createElement('button'); ask.type = 'button'; ask.className = 'primary'; ask.textContent = 'Ask JARVIS to summarise this file'; ask.onclick = () => { setPanel('chat'); const excerpt = String(data.preview).slice(0, 7000); sendMessage(`Please summarise and explain this local file. File: ${data.name}\n\nFile preview (provided by me):\n\n${excerpt}`); }; card.append(ask); }
   host.append(card);
 }
-$('searchFilesBtn').onclick = async () => { const query = $('fileSearchInput').value.trim(); if (!query) { showToast('Enter a filename or search term first.'); return; } const button = $('searchFilesBtn'); button.disabled = true; button.textContent = 'Searching…'; $('computerFileResults').textContent = 'Waiting for approval on your laptop…'; try { await requestCompanionAction('file_search', { query, folder: $('fileSearchFolder').value, search_contents: $('searchFileContents').checked }); } catch (error) { $('computerFileResults').textContent = error.message; } finally { button.disabled = false; button.textContent = 'Search files'; } };
+$('searchFilesBtn').onclick = async () => {
+  const query = $('fileSearchInput').value.trim(); if (!query) { showToast('Enter a filename or search term first.'); return; }
+  const button = $('searchFilesBtn'); button.disabled = true; button.textContent = 'Searching…'; $('computerFileResults').textContent = 'Searching…';
+  try {
+    const folder = $('fileSearchFolder').value;
+    if (!selectedDeviceOnline) {
+      if ($('searchFileContents').checked) showToast('Offline cached search only checks filenames; content search needs the PC online.');
+      if (!currentSnapshot || currentSnapshotDeviceId !== selectedDeviceId) await loadCachedSnapshot();
+      const snapshot = currentSnapshot;
+      if (!snapshot) throw new Error('No saved file index is available. Start the companion while the laptop is on and connected once.');
+      const needle = query.toLocaleLowerCase();
+      const files = (snapshot.files || []).filter(file => (folder === 'all' || String(file.folder).toLowerCase() === folder) && String(file.name || '').toLocaleLowerCase().includes(needle)).slice(0, 100).map(file => ({ ...file, match_type: 'filename' }));
+      renderComputerFileResults({ files, count: files.length, truncated: Boolean(snapshot.file_index_truncated), cached: true, captured_at: snapshot.captured_at });
+    } else {
+      await requestCompanionAction('file_search', { query, folder, search_contents: $('searchFileContents').checked });
+    }
+  } catch (error) { $('computerFileResults').textContent = error.message; }
+  finally { button.disabled = false; button.textContent = 'Search files'; }
+};
 $('fileSearchInput').addEventListener('keydown', event => { if (event.key === 'Enter') $('searchFilesBtn').click(); });
 document.querySelectorAll('.action-card').forEach(button => button.onclick = async () => { const action = button.dataset.action; const params = button.dataset.app ? { app: button.dataset.app } : {}; try { await requestCompanionAction(action, params); } catch (error) { $('companionResult').textContent = error.message; } });
 $('openComputerUrl').onclick = async () => { try { const url = $('computerUrl').value.trim(); if (!url) throw new Error('Enter a website address first.'); await requestCompanionAction('open_url', { url }); } catch (error) { $('companionResult').textContent = error.message; } };

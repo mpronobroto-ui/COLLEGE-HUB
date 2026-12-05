@@ -16,6 +16,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 from pathlib import Path
+from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 try:
@@ -27,8 +28,11 @@ except ImportError:
 
 APP_DIR = Path(os.getenv("APPDATA", str(Path.home()))) / "JARVISCompanion"
 CONFIG_PATH = APP_DIR / "config.json"
-MAX_MESSAGE_BYTES = 64 * 1024
+MAX_MESSAGE_BYTES = 2_000_000
 HEARTBEAT_SECONDS = 25
+SNAPSHOT_REFRESH_SECONDS = 900
+MAX_CACHED_FILES = 2500
+SNAPSHOT_PATH = APP_DIR / "last_snapshot.json"
 
 
 def normalize_server_url(value: str) -> str:
@@ -43,10 +47,11 @@ def normalize_server_url(value: str) -> str:
     return value
 
 
-def post_json(base_url: str, path: str, payload: dict) -> dict:
-    data = json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(base_url + path, data=data,
-        headers={"Content-Type": "application/json", "User-Agent": "JARVIS-Companion/3.0"}, method="POST")
+def post_json(base_url: str, path: str, payload: dict, extra_headers: dict | None = None) -> dict:
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "application/json", "User-Agent": "JARVIS-Companion/4.7.0"}
+    headers.update(extra_headers or {})
+    request = urllib.request.Request(base_url + path, data=data, headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.loads(response.read().decode("utf-8"))
@@ -86,12 +91,87 @@ def pair_device() -> None:
     print("Do not share this file or token. Use Revoke in JARVIS if it may have been exposed.\n")
 
 
+def _cpu_name() -> str:
+    """Read the CPU model from the normal Windows registry; no admin rights or shell."""
+    if platform.system() == "Windows":
+        try:
+            import winreg
+            key_path = r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, key_path) as key:
+                value, _ = winreg.QueryValueEx(key, "ProcessorNameString")
+                return str(value).strip()[:180]
+        except (ImportError, OSError):
+            pass
+    return (platform.processor() or "Not reported by operating system")[:180]
+
+
 def get_system_info() -> dict:
-    root = Path.home().anchor or "/"
-    memory = psutil.virtual_memory()
-    return {"os": f"{platform.system()} {platform.release()}", "hostname": platform.node(),
-        "cpu_percent": psutil.cpu_percent(interval=0.3), "ram_percent": memory.percent,
-        "ram_total_gb": round(memory.total / (1024 ** 3), 1), "disk_percent": psutil.disk_usage(root).percent}
+    """Collect broad, read-only PC diagnostics. Each optional probe fails independently."""
+    info: dict = {
+        "os": f"{platform.system()} {platform.release()}",
+        "os_version": platform.version()[:120],
+        "os_edition": (platform.win32_edition() or "") if platform.system() == "Windows" else "",
+        "hostname": platform.node()[:120],
+        "machine": platform.machine(),
+        "architecture": platform.architecture()[0],
+        "cpu_name": _cpu_name(),
+        "cpu_physical_cores": psutil.cpu_count(logical=False),
+        "cpu_logical_cores": psutil.cpu_count(logical=True),
+        "errors": [],
+    }
+    try:
+        info["cpu_percent"] = psutil.cpu_percent(interval=0.35)
+    except Exception as exc:
+        info["cpu_percent"] = None
+        info["errors"].append(f"CPU usage unavailable ({type(exc).__name__})")
+    try:
+        frequency = psutil.cpu_freq()
+        info["cpu_frequency_mhz"] = round(frequency.current, 0) if frequency else None
+    except Exception:
+        info["cpu_frequency_mhz"] = None
+    try:
+        memory = psutil.virtual_memory()
+        info.update({
+            "ram_total_gb": round(memory.total / (1024 ** 3), 2),
+            "ram_used_gb": round(memory.used / (1024 ** 3), 2),
+            "ram_available_gb": round(memory.available / (1024 ** 3), 2),
+            "ram_percent": memory.percent,
+        })
+    except Exception as exc:
+        info["errors"].append(f"Memory information unavailable ({type(exc).__name__})")
+    disks = []
+    try:
+        for partition in psutil.disk_partitions(all=False):
+            mount = partition.mountpoint
+            try:
+                usage = psutil.disk_usage(mount)
+                disks.append({
+                    "mount": str(mount)[:80], "filesystem": str(partition.fstype)[:30],
+                    "total_gb": round(usage.total / (1024 ** 3), 2),
+                    "used_gb": round(usage.used / (1024 ** 3), 2),
+                    "free_gb": round(usage.free / (1024 ** 3), 2),
+                    "percent": usage.percent,
+                })
+            except (OSError, PermissionError):
+                continue
+    except Exception as exc:
+        info["errors"].append(f"Disk information unavailable ({type(exc).__name__})")
+    info["disks"] = disks[:16]
+    try:
+        boot = psutil.boot_time()
+        info["boot_time"] = datetime.fromtimestamp(boot, timezone.utc).isoformat(timespec="seconds")
+        info["uptime_seconds"] = max(0, int(time.time() - boot))
+    except Exception:
+        info["boot_time"] = None
+        info["uptime_seconds"] = None
+    try:
+        battery = psutil.sensors_battery()
+        info["battery_percent"] = round(battery.percent, 1) if battery else None
+        info["battery_plugged"] = bool(battery.power_plugged) if battery else None
+    except Exception:
+        info["battery_percent"] = None
+        info["battery_plugged"] = None
+    return info
 
 
 SAFE_TEXT_EXTENSIONS = {
@@ -129,6 +209,109 @@ def allowed_user_roots() -> dict[str, Path]:
                 continue
     return roots
 
+
+def build_file_index(max_items: int = MAX_CACHED_FILES, max_seconds: float = 12.0) -> dict:
+    """Build a metadata-only index of common working folders; never read file contents."""
+    roots = allowed_user_roots()
+    files_index: list[dict] = []
+    started = time.monotonic()
+    truncated = False
+    for label, root in roots.items():
+        for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+            if time.monotonic() - started > max_seconds or len(files_index) >= max_items:
+                truncated = True
+                break
+            current_path = Path(current)
+            depth = len(current_path.relative_to(root).parts)
+            dirs[:] = [
+                name for name in dirs
+                if not name.startswith(".") and name.casefold() not in SKIP_DIR_NAMES and depth < 6
+            ]
+            for filename in files:
+                if time.monotonic() - started > max_seconds or len(files_index) >= max_items:
+                    truncated = True
+                    break
+                candidate = current_path / filename
+                if filename.startswith(".") or _is_sensitive_file(candidate):
+                    continue
+                try:
+                    resolved = candidate.resolve()
+                    if root != resolved and root not in resolved.parents:
+                        continue
+                    stat = resolved.stat()
+                    if not resolved.is_file():
+                        continue
+                    files_index.append({
+                        "name": filename[:180],
+                        "path": str(resolved)[:1000],
+                        "folder": label.title(),
+                        "size_bytes": int(stat.st_size),
+                        "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime)),
+                        "extension": candidate.suffix.lower()[:20] or "(no extension)",
+                    })
+                except OSError:
+                    continue
+            if truncated:
+                break
+        if truncated:
+            break
+    files_index.sort(key=lambda item: item.get("modified", ""), reverse=True)
+    return {
+        "files": files_index,
+        "count": len(files_index),
+        "truncated": truncated,
+        "searched_folders": [name.title() for name in roots],
+        "metadata_only": True,
+    }
+
+
+def create_snapshot() -> dict:
+    """Capture system facts and file metadata for later viewing when the PC is offline."""
+    indexed = build_file_index()
+    return {
+        "schema_version": 1,
+        "device_name": (platform.node() or "Windows computer")[:80],
+        "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "system": get_system_info(),
+        "files": indexed["files"],
+        "file_count": indexed["count"],
+        "file_index_truncated": indexed["truncated"],
+        "searched_folders": indexed["searched_folders"],
+        "metadata_only": True,
+    }
+
+
+def save_local_snapshot(snapshot: dict) -> None:
+    APP_DIR.mkdir(parents=True, exist_ok=True)
+    temporary = SNAPSHOT_PATH.with_suffix(".tmp")
+    temporary.write_text(json.dumps(snapshot, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(SNAPSHOT_PATH)
+
+
+def refresh_local_snapshot() -> dict:
+    snapshot = create_snapshot()
+    save_local_snapshot(snapshot)
+    return snapshot
+
+
+def upload_snapshot(config: dict, snapshot: dict) -> None:
+    post_json(
+        normalize_server_url(config["server_url"]),
+        "/api/companion/snapshot",
+        snapshot,
+        {"Authorization": "Bearer " + str(config["device_token"])},
+    )
+
+
+def action_needs_local_approval(action: str, params: dict) -> bool:
+    """Skip prompts only for narrowly scoped, read-only operations."""
+    if action == "system_info":
+        return False
+    if action == "file_search" and not bool(params.get("search_contents", False)):
+        return False
+    return True
+
+
 def _is_sensitive_file(path: Path) -> bool:
     name = path.name.casefold()
     parts = [part.casefold() for part in path.parts]
@@ -136,7 +319,7 @@ def _is_sensitive_file(path: Path) -> bool:
         return True
     if path.suffix.casefold() in {".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore"}:
         return True
-    return any(part in {".ssh", ".gnupg", "credentials", "secrets"} for part in parts)
+    return any(part in {".ssh", ".gnupg", "credentials", "secrets", "secret", "private"} for part in parts)
 
 def _resolve_approved_file(raw_path: str) -> Path:
     if not isinstance(raw_path, str) or not raw_path.strip() or len(raw_path) > 1000:
@@ -408,7 +591,7 @@ def action_summary(action: str, params: dict) -> str:
     if action == "open_url":
         return f"Open website: {params.get('url', '')}"
     if action == "system_info":
-        return "Read basic CPU, memory, disk and OS information"
+        return "Read detailed CPU, memory, storage, OS, uptime and battery information (read-only)"
     if action == "type_text":
         text = str(params.get("text", ""))
         return f"Focus the Notepad window and type {len(text)} character(s): {text[:100]!r}"
@@ -442,12 +625,115 @@ async def send_application_heartbeats(ws) -> None:
         await ws.send(json.dumps({"type": "heartbeat"}))
 
 
+async def snapshot_sync_loop(config: dict) -> None:
+    """Refresh and sync metadata periodically; the local copy survives network outages."""
+    while True:
+        await asyncio.sleep(SNAPSHOT_REFRESH_SECONDS)
+        try:
+            snapshot = await asyncio.to_thread(refresh_local_snapshot)
+            await asyncio.to_thread(upload_snapshot, config, snapshot)
+            print(f"[SNAPSHOT] Synced {snapshot['file_count']} file entries and current PC status.")
+        except Exception as exc:
+            detail = str(exc).strip().replace("\n", " ")[:180]
+            print(f"[SNAPSHOT] Local copy saved if possible; cloud sync failed: {type(exc).__name__}: {detail}")
+
+
+REMOTE_CONTROL_ACTIONS = {
+    "open_app", "open_url", "type_text", "press_key", "mouse_move", "mouse_click",
+    "window_list", "window_focus", "window_minimize", "window_restore",
+}
+
+
+async def create_webrtc_peer(ws, session_id: str, offer_sdp: str, ice_server_config: list[dict]):
+    """Negotiate an encrypted browser-to-companion WebRTC video stream."""
+    from fractions import Fraction
+    from aiortc import RTCPeerConnection, RTCSessionDescription, RTCConfiguration, RTCIceServer, VideoStreamTrack
+    import av
+
+    if not isinstance(offer_sdp, str) or not offer_sdp.startswith("v=") or len(offer_sdp) > 200_000:
+        raise ValueError("The browser WebRTC offer is invalid or too large.")
+
+    ice_servers = []
+    for item in ice_server_config if isinstance(ice_server_config, list) else []:
+        if not isinstance(item, dict):
+            continue
+        urls = item.get("urls")
+        urls = [u for u in urls if isinstance(u, str) and u.startswith(("stun:", "turn:"))] if isinstance(urls, list) else ([urls] if isinstance(urls, str) and urls.startswith(("stun:", "turn:")) else [])
+        if not urls:
+            continue
+        ice_servers.append(RTCIceServer(
+            urls=urls,
+            username=str(item.get("username", ""))[:160] or None,
+            credential=str(item.get("credential", ""))[:256] or None,
+        ))
+
+    class DesktopScreenTrack(VideoStreamTrack):
+        """Capture only while a locally approved, time-limited session is active."""
+        def __init__(self):
+            super().__init__()
+            self._frame_index = 0
+            self._started_at = None
+            self._fps = 12
+
+        async def recv(self):
+            loop = asyncio.get_running_loop()
+            if self._started_at is None:
+                self._started_at = loop.time()
+            target = self._started_at + (self._frame_index / self._fps)
+            delay = target - loop.time()
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+            def capture():
+                import pyautogui
+                image = pyautogui.screenshot()
+                image.thumbnail((1280, 800))
+                return av.VideoFrame.from_image(image.convert("RGB"))
+
+            try:
+                frame = await asyncio.to_thread(capture)
+            except Exception as exc:
+                detail = str(exc).strip().replace("\n", " ")[:160]
+                with contextlib.suppress(Exception):
+                    await ws.send(json.dumps({"type": "webrtc_error", "session_id": session_id,
+                                              "message": f"Screen capture failed: {type(exc).__name__}: {detail}"}))
+                raise
+            frame.pts = self._frame_index * (90000 // self._fps)
+            frame.time_base = Fraction(1, 90000)
+            self._frame_index += 1
+            return frame
+
+    pc = RTCPeerConnection(configuration=RTCConfiguration(iceServers=ice_servers))
+    pc.addTrack(DesktopScreenTrack())
+
+    @pc.on("connectionstatechange")
+    async def on_connection_state_change():
+        print(f"[WEBRTC] Connection state: {pc.connectionState}")
+        if pc.connectionState == "failed":
+            await pc.close()
+
+    try:
+        await pc.setRemoteDescription(RTCSessionDescription(sdp=offer_sdp, type="offer"))
+        answer = await pc.createAnswer()
+        await pc.setLocalDescription(answer)
+        local_sdp = pc.localDescription.sdp if pc.localDescription else ""
+        if not local_sdp or len(local_sdp) > 200_000:
+            raise RuntimeError("The WebRTC answer was empty or too large.")
+        await ws.send(json.dumps({"type": "webrtc_answer", "session_id": session_id, "sdp": local_sdp}, separators=(",", ":")))
+        return pc
+    except Exception:
+        await pc.close()
+        raise
+
+
 async def companion_loop(config: dict) -> None:
     base_url = normalize_server_url(config["server_url"])
     websocket_url = ("wss://" if base_url.startswith("https://") else "ws://") + base_url.split("://", 1)[1] + "/ws/companion"
     print(f"JARVIS companion: {config.get('device_name', platform.node())}")
-    print("The connection is outbound-only. Each approved action needs confirmation here.")
-    print("Mouse/keyboard actions are limited to the visible desktop and a small key allowlist.")
+    print("The connection is outbound-only. Read-only PC status and filename-only search run without prompts.")
+    print("File-content search/previews and desktop-changing actions still require one local approval.")
+    print("Remote screen/control sessions require a fresh approval at this laptop and expire after 10 minutes.")
+    print("Remote control uses a bounded mouse/keyboard allowlist; no shell or arbitrary file access is exposed.")
     print("Move the pointer to any corner of the primary monitor to trigger the PyAutoGUI failsafe during a mouse/keyboard operation.")
     print("Press Ctrl+C to disconnect.\n")
     retry_delay = 3
@@ -459,8 +745,18 @@ async def companion_loop(config: dict) -> None:
                 if first.get("type") != "connected":
                     raise RuntimeError("Server did not confirm the companion connection.")
                 retry_delay = 3
-                print("[ONLINE] JARVIS is connected to this computer.\n")
+                print("[ONLINE] JARVIS is connected to this computer.")
+                try:
+                    snapshot = await asyncio.to_thread(refresh_local_snapshot)
+                    await asyncio.to_thread(upload_snapshot, config, snapshot)
+                    print(f"[SNAPSHOT] Saved PC status and {snapshot['file_count']} filename entries for offline viewing.\n")
+                except Exception as exc:
+                    detail = str(exc).strip().replace("\n", " ")[:180]
+                    print(f"[SNAPSHOT] Could not sync now ({type(exc).__name__}: {detail}). Local capture may still be available.\n")
                 heartbeat_task = asyncio.create_task(send_application_heartbeats(ws))
+                snapshot_task = asyncio.create_task(snapshot_sync_loop(config))
+                remote_session = None
+                peer_connection = None
                 try:
                     async for raw in ws:
                         if len(raw.encode("utf-8")) > MAX_MESSAGE_BYTES:
@@ -469,31 +765,120 @@ async def companion_loop(config: dict) -> None:
                             message = json.loads(raw)
                         except json.JSONDecodeError:
                             continue
-                        if not isinstance(message, dict) or message.get("type") != "command":
+                        if not isinstance(message, dict):
+                            continue
+                        if message.get("type") == "remote_session_request":
+                            session_id = str(message.get("session_id", ""))[:100]
+                            mode = str(message.get("mode", "view"))
+                            expires_at = float(message.get("expires_at", 0) or 0)
+                            if mode not in {"view", "control"} or not session_id or expires_at <= time.time():
+                                await ws.send(json.dumps({"type": "remote_session_response", "session_id": session_id, "accepted": False}))
+                                continue
+                            print("\n" + "=" * 64)
+                            print("REMOTE ACCESS REQUEST — REVIEW BEFORE APPROVING")
+                            print(f"Mode: {'SCREEN VIEW' if mode == 'view' else 'SCREEN VIEW + REMOTE CONTROL'}")
+                            print("A signed-in JARVIS browser session is requesting access to this computer.")
+                            print("The session is time-limited (maximum 10 minutes) and can be stopped here or in the browser.")
+                            if mode == "control":
+                                print("The browser can use the approved mouse, key, app and window actions while this session is active.")
+                            decision = (await asyncio.to_thread(input, "Allow this remote session on this laptop? [y/N]: ")).strip().lower()
+                            accepted = decision in {"y", "yes"}
+                            if peer_connection:
+                                with contextlib.suppress(Exception):
+                                    await peer_connection.close()
+                                peer_connection = None
+                            remote_session = {"session_id": session_id, "mode": mode, "expires_at": expires_at,
+                                              "ice_servers": message.get("ice_servers", [])} if accepted else None
+                            await ws.send(json.dumps({"type": "remote_session_response", "session_id": session_id, "accepted": accepted}))
+                            if accepted:
+                                print("[REMOTE SESSION ACTIVE] Waiting for the browser to negotiate an encrypted WebRTC screen stream.\n")
+                            else:
+                                print("[REMOTE SESSION DENIED] No screen or control access was granted.\n")
+                            continue
+                        if message.get("type") == "remote_session_stop":
+                            session_id = str(message.get("session_id", ""))
+                            if remote_session and remote_session.get("session_id") == session_id:
+                                remote_session = None
+                                if peer_connection:
+                                    with contextlib.suppress(Exception):
+                                        await peer_connection.close()
+                                    peer_connection = None
+                                print("[REMOTE SESSION ENDED] Screen sharing and remote control have stopped.\n")
+                            continue
+                        if message.get("type") == "webrtc_offer":
+                            offer_session_id = str(message.get("session_id", ""))
+                            offer_sdp = message.get("sdp", "")
+                            allowed = bool(remote_session and remote_session.get("session_id") == offer_session_id
+                                           and remote_session.get("mode") in {"view", "control"}
+                                           and remote_session.get("expires_at", 0) > time.time())
+                            if not allowed:
+                                continue
+                            try:
+                                if peer_connection:
+                                    with contextlib.suppress(Exception):
+                                        await peer_connection.close()
+                                peer_connection = await create_webrtc_peer(
+                                    ws, offer_session_id, offer_sdp, remote_session.get("ice_servers", []))
+                            except Exception as exc:
+                                detail = str(exc).strip().replace("\n", " ")[:160]
+                                print(f"[WEBRTC] Negotiation failed safely: {type(exc).__name__}: {detail}")
+                                with contextlib.suppress(Exception):
+                                    await ws.send(json.dumps({"type": "webrtc_error", "session_id": offer_session_id,
+                                                              "message": f"{type(exc).__name__}: {detail}"}))
+                            continue
+                        if message.get("type") != "command":
                             continue
                         command_id = str(message.get("command_id", ""))[:100]
                         action = str(message.get("action", ""))
                         params = message.get("params", {}) if isinstance(message.get("params"), dict) else {}
+                        remote_origin = message.get("origin") == "remote_control"
+                        remote_ok = bool(
+                            remote_origin and remote_session
+                            and message.get("session_id") == remote_session.get("session_id")
+                            and remote_session.get("mode") == "control"
+                            and float(remote_session.get("expires_at", 0)) > time.time()
+                            and action in REMOTE_CONTROL_ACTIONS
+                        )
+                        if remote_origin and not remote_ok:
+                            await ws.send(json.dumps({"type": "result", "command_id": command_id, "ok": False,
+                                                      "message": "Remote-control session is not approved or has expired. No action was performed.", "data": {}}))
+                            continue
                         summary = action_summary(action, params)
                         print("\n" + "=" * 64)
-                        print("JARVIS REQUEST — REVIEW BEFORE APPROVING")
+                        print("JARVIS REQUEST")
                         print(summary)
-                        print("This request can affect the currently focused app or visible desktop.")
-                        decision = (await asyncio.to_thread(input, "Approve this single action on this computer? [y/N]: ")).strip().lower()
-                        if decision not in {"y", "yes"}:
-                            ok, result_text, data = False, "Declined locally. No action was performed.", {}
+                        needs_approval = action_needs_local_approval(action, params)
+                        if remote_ok:
+                            needs_approval = False  # The local one-time remote-session approval covers this bounded action allowlist.
+                        if needs_approval:
+                            print("This action can read file contents or change the visible desktop.")
+                            decision = (await asyncio.to_thread(input, "Approve this action on this computer? [y/N]: ")).strip().lower()
+                            if decision not in {"y", "yes"}:
+                                ok, result_text, data = False, "Declined locally. No action was performed.", {}
+                                await ws.send(json.dumps({"type": "result", "command_id": command_id,
+                                                          "ok": ok, "message": result_text, "data": data}, ensure_ascii=False))
+                                print("[NOT DONE] " + result_text + "\n")
+                                continue
                         else:
-                            try:
-                                ok, result_text, data = perform_action(action, params)
-                            except Exception as exc:
-                                ok, result_text, data = False, f"Task failed safely: {type(exc).__name__}.", {}
+                            print("[AUTO-APPROVED — READ ONLY] No file contents or desktop controls are accessed.")
+                        try:
+                            ok, result_text, data = perform_action(action, params)
+                        except Exception as exc:
+                            detail = str(exc).strip().replace("\n", " ")[:220]
+                            ok, result_text, data = False, f"Task failed safely: {type(exc).__name__}: {detail or 'No additional details.'}", {}
                         await ws.send(json.dumps({"type": "result", "command_id": command_id,
                                                   "ok": ok, "message": result_text, "data": data}, ensure_ascii=False))
                         print(("[DONE] " if ok else "[NOT DONE] ") + result_text + "\n")
                 finally:
+                    if peer_connection:
+                        with contextlib.suppress(Exception):
+                            await peer_connection.close()
                     heartbeat_task.cancel()
+                    snapshot_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError):
                         await heartbeat_task
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await snapshot_task
         except KeyboardInterrupt:
             raise
         except websockets.exceptions.ConnectionClosed as exc:

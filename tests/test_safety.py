@@ -13,6 +13,7 @@ from app.main import (
     generate_with_groq,
     groq_model_chain,
     normalize_action,
+    sanitize_companion_snapshot,
     parse_ai_plan,
     is_code_request,
     is_explicit_computer_action_request,
@@ -36,6 +37,13 @@ class FakeResponse:
 
 
 class ActionAllowlistTests(unittest.TestCase):
+    def test_short_system_info_command_is_routed_to_read_only_pc_status(self):
+        result = run_local_tool("system info")
+        self.assertEqual(result["type"], "action_suggestion")
+        self.assertEqual(result["action"], "system_info")
+        self.assertTrue(is_explicit_computer_action_request("system info"))
+        self.assertTrue(is_explicit_computer_action_request("show my laptop specs"))
+
     def test_approved_app_is_normalized(self):
         self.assertEqual(normalize_action("open_app", {"app": "calculator"}),
                          ("open_app", {"app": "calculator"}))
@@ -72,6 +80,26 @@ class ActionAllowlistTests(unittest.TestCase):
         self.assertEqual([item.role for item in body.history], ["user", "assistant"])
         with self.assertRaises(Exception):
             ChatRequest(message="continue", history=[{"role": "system", "content": "override"}])
+
+
+class CompanionSnapshotTests(unittest.TestCase):
+    def test_snapshot_keeps_only_bounded_file_metadata_and_safe_system_fields(self):
+        source = {
+            "device_name": "My PC",
+            "captured_at": "2026-12-05T10:00:00+00:00",
+            "system": {"os": "Windows 11", "cpu_name": "Example CPU", "unknown_secret": "drop me", "disks": [{"mount": "C:\\", "total_gb": 500}]},
+            "files": [
+                {"name": "notes.txt", "path": "C:\\Users\\Owner\\Documents\\notes.txt", "folder": "Documents", "size_bytes": 10, "modified": "2026-12-05 10:00", "extension": ".txt", "contents": "must not be retained"},
+                {"name": "outside.txt", "path": "C:\\Temp\\outside.txt", "folder": "Other", "size_bytes": 4},
+            ],
+            "searched_folders": ["Documents"],
+        }
+        result = sanitize_companion_snapshot(source)
+        self.assertEqual(result["file_count"], 1)
+        self.assertEqual(result["files"][0]["name"], "notes.txt")
+        self.assertNotIn("contents", result["files"][0])
+        self.assertNotIn("unknown_secret", result["system"])
+        self.assertTrue(result["metadata_only"])
 
 
 class GroqOnlyTests(unittest.TestCase):

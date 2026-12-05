@@ -17,7 +17,7 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 - Current weather queries use the OpenWeather API, include the observation timestamp, and cache a city result for at most 60 seconds. Default city: Kolkata, India.
 
 ### Upgraded assistant interface
-- JARVIS 4.4.2 signature workspace inspired by the supplied Nexio-style visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
+- JARVIS 4.7.0 signature workspace inspired by the supplied Nexio-style visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
 - Agent shortcuts start a real chat prompt; Tools menu links to existing Data Studio, My Files, My Computer, and Cloud Monitor panels. The sidebar can collapse on mobile.
 - All assistant deliverables are written directly in the conversation. Code appears in visible fenced blocks with Copy code, Download, and Save to My Files actions; normal writing and explanations remain in the same chat thread.
 - Code-writing mode: JARVIS provides complete runnable programs in named Markdown code blocks, also recognizing short follow-ups such as “do it” after a coding request.
@@ -38,8 +38,11 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 ### Windows companion
 - One-time 8-digit pairing code with five-minute expiry, per-source throttling, hashed device tokens, and device revocation.
 - Outbound HTTPS/WSS connection; it does not open a listening port on your computer.
-- Every computer command needs approval in the browser and a second approval in the visible companion terminal.
-- Supported actions: open Calculator, Notepad, or File Explorer; open validated public URLs; read PC system information; type short single-line ASCII text into Notepad; send a small allowlist of safe keys; move the pointer or make one left click; list/focus/minimize/restore windows.
+- Read-only PC status and filename-only search in Desktop, Documents, and Downloads run without repeated prompts. The browser no longer asks for a duplicate confirmation.
+- One local companion-terminal approval remains for desktop-changing actions, file-content searches, and file previews. This is the remaining safety boundary for operations that can affect the visible desktop or read document contents.
+- PC information now includes OS/build, CPU model and cores, memory usage, storage volumes, uptime, and battery status where available.
+- The companion saves a snapshot locally and syncs a metadata-only index of up to 2,500 files from Desktop, Documents, and Downloads every 15 minutes. The cloud copy contains filenames, local paths, sizes, and modified dates—not file contents—and supports offline lookup when the laptop is turned off. Keep the JARVIS server private because this metadata can reveal personal folder names.
+- Cached file results cannot be opened or previewed while the laptop is off. They are the last synced view, not a live view; the companion refreshes the information when the laptop is running and connected.
 - The companion never executes AI-generated shell commands, PowerShell, scripts, or arbitrary Python. It does not provide unrestricted remote desktop, arbitrary file access, deletion, unattended clicking, or automatic purchases/account actions.
 - PyAutoGUI failsafe is enabled; moving the pointer to a primary-monitor corner aborts an automation call.
 
@@ -106,10 +109,10 @@ Never commit `.env`, API keys, companion config files, or device tokens to GitHu
 3. If an older version is already deployed, replace all repository files with this build and commit the changes.
 4. In Render, confirm the service uses `render.yaml` or update the existing environment variables manually.
 5. Save environment changes and deploy the latest commit.
-6. Open `/api/health`. A configured deployment should show `version: "4.4.2"`, `ai_provider: "Groq"`, a non-empty `ai_models` list, and `auth_configured: true`. `groq_cooldown_seconds` reports the remaining local cooldown after a rate-limit response.
+6. Open `/api/health`. A configured deployment should show `version: "4.7.0"`, `ai_provider: "Groq"`, a non-empty `ai_models` list, and `auth_configured: true`. `groq_cooldown_seconds` reports the remaining local cooldown after a rate-limit response.
 7. Sign in and open **Cloud monitor → Test Groq connection** to check the actual API key/model request.
 
-The Render Blueprint uses the free plan by default. A free service can spin down after inactivity, causing a cold-start delay before the first request. Model timeouts do not remove that hosting delay. An always-on plan is needed to avoid free-instance spin-down.
+The Render Blueprint uses the free plan by default. A free service can spin down after inactivity, causing a cold-start delay before the first request. Model timeouts do not remove that hosting delay. An always-on plan is needed to avoid free-instance spin-down. **For the offline PC snapshot to survive server redeploys/restarts, attach persistent storage and set `JARVIS_PERSISTENT_DIR` to its mount path** (for example, `/var/data`). Without persistent storage, the cache may be lost when the host replaces its instance. For reliable remote screen connectivity across restrictive networks, use the dedicated Linux VPS + Coturn deployment in [REMOTE_ACCESS.md](REMOTE_ACCESS.md): ordinary web hosting alone does not provide the required public TURN UDP relay ports.
 
 ## 3. Pair your Windows computer
 
@@ -118,9 +121,10 @@ The Render Blueprint uses the free plan by default. A free service can spin down
 3. Extract the project on your Windows PC and open its `companion` folder.
 4. Run `PAIR_COMPANION.bat`, enter the Render URL, the one-time code, and a device name.
 5. Run `START_COMPANION.bat` and keep the terminal open.
-6. Return to JARVIS → My computer and refresh the device list.
+6. Return to JARVIS → My computer and refresh the device list. The companion automatically creates the first snapshot and sends it to the JARVIS server.
+7. Leave the companion running for updated snapshots. It refreshes the saved PC status and filename index every 15 minutes. Open **Show saved PC info & file index** to see the latest snapshot even when the laptop is offline.
 
-Python 3.10+ is required. The batch files install companion dependencies. The local token is saved under `%APPDATA%\JARVISCompanion\config.json`; do not share that file.
+Python 3.11+ is required for the WebRTC companion. The batch files install companion dependencies. The local token and local snapshot are saved under `%APPDATA%\JARVISCompanion\`; do not share `config.json` or that folder. The cloud snapshot stores file names, paths, sizes, modified dates, and basic hardware details. No file contents are uploaded for the offline index.
 
 ## 4. Local development
 
@@ -135,7 +139,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>. For local pairing, the companion accepts HTTP only for `localhost` / `127.0.0.1`. Public use must use HTTPS/WSS.
 
-Run automated tests (40 tests in this build):
+Run automated tests (including snapshot, approval-policy, file-search, and safety tests):
 
 ```powershell
 py -m unittest discover -s tests -v
@@ -148,7 +152,7 @@ py -m unittest discover -s tests -v
 - Render's ordinary service filesystem is ephemeral. A restart/redeploy may erase device registrations, workspace files, and audit history. Configure a supported persistent disk and `JARVIS_PERSISTENT_DIR` (for example `/var/data`) to persist them.
 - Spreadsheet processing happens on the hosted JARVIS service. For AI commentary, only aggregate statistics and column names are sent to Groq; original data rows are not included.
 - The Windows companion terminal must remain open. There is no hidden background service.
-- JARVIS is an approval-based productivity assistant, not unrestricted remote access. Inspect every requested computer action and approve only actions you intend to run.
+- JARVIS is not unrestricted remote access. Read-only status and filename lookup use no repeated approval; approve desktop changes and file-content access in the visible companion terminal.
 
 
 ## 4.1.0 — Responsive workspace layout
@@ -167,3 +171,8 @@ py -m unittest discover -s tests -v
 - Serialized Groq requests, retried one transient 5xx/timeout/capacity error, and respected short rate-limit retry headers without repeatedly retrying daily quota exhaustion.
 - Improved HTTP-status-specific error messages and Render log details.
 - Added delegated quick-agent click handling and a one-request-at-a-time guard to prevent duplicate concurrent submissions.
+
+
+## Remote access (v4.7.0)
+
+Remote screen video now uses WebRTC with DTLS-SRTP media encryption. JARVIS handles authenticated signaling; video travels directly between the browser and companion when possible, or through an optional Coturn TURN relay. The companion still requires visible local approval for each time-limited session. See [REMOTE_ACCESS.md](REMOTE_ACCESS.md) for TURN setup, firewall ports, security limits, and installation steps.

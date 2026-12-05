@@ -3,7 +3,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from companion.companion import search_user_files, inspect_user_file
+from companion.companion import (
+    action_needs_local_approval, build_file_index, search_user_files, inspect_user_file,
+)
 
 
 class CompanionFileSearchTests(unittest.TestCase):
@@ -44,6 +46,23 @@ class CompanionFileSearchTests(unittest.TestCase):
         outside.write_text("not in approved directories", encoding="utf-8")
         with self.assertRaises(ValueError):
             inspect_user_file(str(outside))
+
+    def test_snapshot_index_contains_metadata_but_not_file_contents(self):
+        result = build_file_index()
+        self.assertGreaterEqual(result["count"], 2)
+        entry = next(item for item in result["files"] if item["name"] == "project-notes.txt")
+        self.assertIn("path", entry)
+        self.assertIn("size_bytes", entry)
+        self.assertNotIn("preview", entry)
+        self.assertNotIn("snippet", entry)
+        self.assertFalse(any("private-token" in item["name"] for item in result["files"]))
+
+    def test_only_read_only_status_and_filename_search_skip_local_approval(self):
+        self.assertFalse(action_needs_local_approval("system_info", {}))
+        self.assertFalse(action_needs_local_approval("file_search", {"search_contents": False}))
+        self.assertTrue(action_needs_local_approval("file_search", {"search_contents": True}))
+        self.assertTrue(action_needs_local_approval("file_info", {}))
+        self.assertTrue(action_needs_local_approval("mouse_click", {"x": 10, "y": 20}))
 
 
 if __name__ == "__main__":

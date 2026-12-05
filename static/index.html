@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080e19">
   <meta name="description" content="JARVIS private AI workspace powered entirely by Groq.">
-  <title>JARVIS AI v4.4.2 — Intelligent Workspace</title>
-  <link rel="stylesheet" href="/static/style.css?v=4.4.2">
+  <title>JARVIS AI v4.7.0 — Intelligent Workspace</title>
+  <link rel="stylesheet" href="/static/style.css?v=4.7.0">
 </head>
 <body>
 <div id="loginScreen" class="login-screen">
@@ -18,6 +18,8 @@
     <p>Your personal workspace is ready when you are. Sign in to continue.</p>
     <label for="loginPassword">Workspace password</label>
     <div class="password-wrap"><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="512" placeholder="Enter your password"><span class="lock-icon">⌑</span></div>
+    <label for="loginTotp">Authenticator code (required for remote access)</label>
+    <div class="password-wrap"><input id="loginTotp" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit code (when MFA is enabled)"></div>
     <button class="primary login-button" type="submit"><span>Unlock workspace</span><b>↗</b></button>
     <div id="loginError" class="error-text" role="alert"></div>
     <div class="login-foot"><span class="secure-dot"></span><span>Protected owner session · 8 hour expiry</span></div>
@@ -39,7 +41,7 @@
   </aside>
 
   <aside class="sidebar" id="conversationSidebar">
-    <div class="sidebar-head"><div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div><span class="version-tag">AI WORKSPACE · v4.4.2</span></div>
+    <div class="sidebar-head"><div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div><span class="version-tag">AI WORKSPACE · v4.7.0</span></div>
     <button class="new-chat" id="newChat"><span>＋</span> New chat <kbd>⌘ K</kbd></button>
     <div class="sidebar-search-wrap"><input id="historySearch" class="history-search" type="search" placeholder="⌕  Search chats…" aria-label="Search conversations"><button class="search-shortcut" type="button" title="Focus chat search" id="focusSearch">⌕</button></div>
     <div class="history-head"><span class="side-label">RECENT CHATS</span><span class="history-count" id="historyCount">0</span></div>
@@ -67,7 +69,7 @@
 
   <main class="main">
     <header class="topbar">
-      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-expanded="false" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.4.2</h1></div>
+      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-expanded="false" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.7.0</h1></div>
       <div class="topbar-actions">
         <div class="connection-pill"><i></i><span>PRIVATE SESSION</span></div>
         <div class="ai-pill" id="aiProviderBadge"><span class="provider-mini-led"></span> GROQ <span class="pill-divider"></span><small id="headerModel">Connecting…</small></div>
@@ -105,13 +107,22 @@
     <section class="panel" id="companionPanel">
       <div class="page-intro"><div><span class="eyebrow">CONNECTED DEVICE</span><h2>Your computer, securely connected.</h2><p>Pair your Windows PC to request bounded desktop actions with two-step approval.</p></div><div class="intro-icon">⌘</div></div>
       <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">DEVICE MANAGEMENT</span><h3>Connect a computer</h3></div><span class="subtle-chip">ENCRYPTED OUTBOUND LINK</span></div>
-        <div class="security-note"><b>Two approvals are required.</b> Review every request here, then approve it again in the visible companion terminal. JARVIS does not run arbitrary shell commands, scripts, or unrestricted desktop control.</div>
+        <div class="security-note"><b>Fewer prompts, with safe limits.</b> Read-only PC status and filename-only search run without approval. File-content search, file previews, and actions that change your desktop need one approval in the visible companion terminal. The browser does not ask for a duplicate confirmation.</div>
         <div class="pair-row"><button id="startPairing" class="primary">Generate pairing code <span>↗</span></button><div id="pairCode" class="pair-code">No code generated</div></div>
         <p class="small-note">Code expires in five minutes and can be used once. On Windows, run <code>companion/PAIR_COMPANION.bat</code>, then <code>START_COMPANION.bat</code>.</p>
         <div class="device-header"><h3>Paired devices</h3><button id="refreshDevices" class="secondary">↻ Refresh</button></div><div id="deviceList" class="device-list">No devices loaded.</div>
       </div>
-      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">SAFE DESKTOP CONTROL</span><h3>Approved computer actions</h3></div><span class="subtle-chip">ALLOWLIST ONLY</span></div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">REMOTE ACCESS</span><h3>Screen sharing from anywhere</h3></div><span class="subtle-chip">LOCAL APPROVAL · 10 MIN MAX</span></div>
         <label for="deviceSelect">Target computer</label><select id="deviceSelect"><option value="">No paired computer</option></select>
+        <p class="small-note">The laptop must be powered on, connected and running the companion. Every session needs approval in the companion. Screen video uses encrypted WebRTC (direct when possible, or a configured TURN relay); JARVIS relays signaling only. Remote actions remain authenticated, session-bound and restricted to the approved mouse, key, app and window controls.</p>
+        <div class="control-row"><select id="remoteMode"><option value="view">View screen only</option><option value="control">View + control screen</option></select><button id="startRemoteSession" class="primary" type="button">Request remote session</button><button id="stopRemoteSession" class="secondary" type="button" disabled>Stop session</button></div>
+        <div id="remoteStatus" class="result-box compact-result" aria-live="polite">No remote session is running.</div>
+        <div id="remoteScreenWrap" tabindex="0" class="remote-screen-wrap"><video id="remoteScreen" aria-label="Remote computer screen" autoplay playsinline muted hidden></video><div id="remoteScreenPlaceholder">Your laptop screen will appear here after local approval.</div></div>
+        <div class="control-row remote-text-row"><input id="remoteText" maxlength="300" placeholder="Text to type into Notepad (control mode only)"><button id="remoteSendText" class="secondary" type="button" disabled>Send to Notepad</button></div>
+      </div>
+      <div class="tool-card"><div class="card-heading"><div><span class="eyebrow">SAFE DESKTOP CONTROL</span><h3>Approved computer actions</h3></div><span class="subtle-chip">ALLOWLIST ONLY</span></div>
+        <div class="snapshot-toolbar"><button id="loadPcSnapshot" class="secondary" type="button">Show saved PC info &amp; file index</button><span id="snapshotStatus" class="small-note">Offline view uses the latest saved snapshot.</span></div>
+        <div id="computerSnapshot" class="computer-snapshot" aria-live="polite">No saved PC snapshot loaded yet.</div>
         <div class="action-grid">
           <button class="action-card" data-action="open_app" data-app="calculator"><span>▦</span><b>Open Calculator</b><small>Launch calculator</small></button>
           <button class="action-card" data-action="open_app" data-app="notepad"><span>▤</span><b>Open Notepad</b><small>Launch text editor</small></button>
@@ -119,7 +130,7 @@
           <button class="action-card" data-action="system_info"><span>⌁</span><b>Read PC status</b><small>CPU, RAM and disk usage</small></button>
           <button class="action-card" data-action="window_list"><span>▦</span><b>List open windows</b><small>Read visible window titles</small></button>
         </div>
-        <div class="control-section file-inspector-section"><h3>Find and inspect files on your PC</h3><p class="small-note">Search filenames in Desktop, Documents, and Downloads. Optionally search inside safe text/code files. JARVIS can show metadata for ordinary files and a preview for supported text/code formats. Secret and credential files are blocked.</p><div class="control-row file-search-row"><input id="fileSearchInput" maxlength="100" placeholder="Search a filename or term…"><select id="fileSearchFolder"><option value="all">All approved folders</option><option value="desktop">Desktop</option><option value="documents">Documents</option><option value="downloads">Downloads</option></select><label class="file-content-toggle"><input id="searchFileContents" type="checkbox"><span>Search inside text files</span></label><button id="searchFilesBtn" class="primary">Search files</button></div><div id="computerFileResults" class="computer-file-results" aria-live="polite">No computer file search has been run.</div></div>
+        <div class="control-section file-inspector-section"><h3>Find and inspect files on your PC</h3><p class="small-note">Live search works while your PC is online. When it is off, JARVIS can search its last synced filename index. The cloud copy contains filenames, paths, sizes and modified dates only—not document contents. Content search and file previews work only while the PC is online and require one approval. Secret and credential files are excluded.</p><div class="control-row file-search-row"><input id="fileSearchInput" maxlength="100" placeholder="Search a filename or term…"><select id="fileSearchFolder"><option value="all">All approved folders</option><option value="desktop">Desktop</option><option value="documents">Documents</option><option value="downloads">Downloads</option></select><label class="file-content-toggle"><input id="searchFileContents" type="checkbox"><span>Search inside text files</span></label><button id="searchFilesBtn" class="primary">Search files</button></div><div id="computerFileResults" class="computer-file-results" aria-live="polite">No computer file search has been run.</div></div>
         <div class="control-section"><h3>Keyboard and text</h3><div class="control-row"><input id="typeText" maxlength="300" placeholder="Text to type into an open Notepad window"><button id="typeTextBtn" class="primary">Type text</button></div><div class="control-row"><select id="safeKey"><option value="ENTER">Enter</option><option value="TAB">Tab</option><option value="ESC">Escape</option><option value="UP">Arrow up</option><option value="DOWN">Arrow down</option><option value="LEFT">Arrow left</option><option value="RIGHT">Arrow right</option><option value="F5">F5 / Refresh</option><option value="CTRL+L">Ctrl + L</option><option value="CTRL+T">Ctrl + T</option><option value="ALT+TAB">Alt + Tab</option></select><select id="keyTargetApp"><option value="notepad">Notepad</option><option value="calculator">Calculator</option><option value="browser">Web browser</option></select><button id="pressKeyBtn" class="secondary">Press approved key</button></div><p class="small-note">Text entry is restricted to Notepad. Keyboard shortcuts use the selected application except Alt + Tab.</p></div>
         <div class="control-section"><h3>Mouse and windows</h3><div class="control-row coordinate-row"><input id="mouseX" type="number" min="0" max="10000" placeholder="X coordinate"><input id="mouseY" type="number" min="0" max="10000" placeholder="Y coordinate"><button id="moveMouseBtn" class="secondary">Move pointer</button><button id="clickMouseBtn" class="primary">One left-click</button></div><div class="control-row"><select id="windowSelect"><option value="">List windows first</option></select><button id="focusWindowBtn" class="secondary">Focus</button><button id="minimizeWindowBtn" class="secondary">Minimize</button><button id="restoreWindowBtn" class="secondary">Restore</button></div><p class="small-note">Avoid clicking payment, deletion, confirmation, or security-sensitive controls.</p></div>
         <div class="open-url-row"><input id="computerUrl" type="url" placeholder="https://example.com"><button id="openComputerUrl" class="primary">Open website on PC ↗</button></div><div id="companionResult" class="result-box" aria-live="polite">Pair a computer and start the companion to enable these controls.</div>
@@ -151,6 +162,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </main>
 </div>
-<script src="/static/app.js?v=4.4.2"></script>
+<script src="/static/app.js?v=4.7.0"></script>
 </body>
 </html>
