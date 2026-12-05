@@ -8,6 +8,7 @@ import json
 import os
 import platform
 import random
+import re
 import subprocess
 import sys
 import time
@@ -91,6 +92,146 @@ def get_system_info() -> dict:
     return {"os": f"{platform.system()} {platform.release()}", "hostname": platform.node(),
         "cpu_percent": psutil.cpu_percent(interval=0.3), "ram_percent": memory.percent,
         "ram_total_gb": round(memory.total / (1024 ** 3), 1), "disk_percent": psutil.disk_usage(root).percent}
+
+
+SAFE_TEXT_EXTENSIONS = {
+    ".txt", ".md", ".csv", ".json", ".py", ".js", ".ts", ".html", ".css",
+    ".xml", ".yaml", ".yml", ".toml", ".ini", ".log", ".bat", ".ps1",
+    ".java", ".c", ".cpp", ".h", ".sql", ".ipynb", ".rst", ".cfg",
+}
+BLOCKED_FILE_MARKERS = (
+    ".env", "secret", "credential", "password", "token", "private",
+    "id_rsa", "id_ed25519", "authorized_keys", "known_hosts",
+)
+SKIP_DIR_NAMES = {
+    "appdata", "windows", "program files", "program files (x86)",
+    "$recycle.bin", "system volume information", "node_modules",
+    ".git", ".venv", "venv", "__pycache__", ".cache",
+}
+
+def allowed_user_roots() -> dict[str, Path]:
+    """Only search the owner's common working folders, never the whole drive."""
+    home = Path.home()
+    candidates = {
+        "desktop": [home / "Desktop", Path(os.getenv("OneDrive", str(home / "OneDrive"))) / "Desktop"],
+        "documents": [home / "Documents", Path(os.getenv("OneDrive", str(home / "OneDrive"))) / "Documents"],
+        "downloads": [home / "Downloads"],
+    }
+    roots: dict[str, Path] = {}
+    for label, options in candidates.items():
+        for option in options:
+            try:
+                resolved = option.resolve()
+                if resolved.is_dir():
+                    roots[label] = resolved
+                    break
+            except OSError:
+                continue
+    return roots
+
+def _is_sensitive_file(path: Path) -> bool:
+    name = path.name.casefold()
+    parts = [part.casefold() for part in path.parts]
+    if any(marker in name for marker in BLOCKED_FILE_MARKERS):
+        return True
+    if path.suffix.casefold() in {".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore"}:
+        return True
+    return any(part in {".ssh", ".gnupg", "credentials", "secrets"} for part in parts)
+
+def _resolve_approved_file(raw_path: str) -> Path:
+    if not isinstance(raw_path, str) or not raw_path.strip() or len(raw_path) > 1000:
+        raise ValueError("Select a file from the approved file search results.")
+    candidate = Path(raw_path).expanduser().resolve(strict=True)
+    roots = list(allowed_user_roots().values())
+    if not any(candidate != root and root in candidate.parents for root in roots):
+        raise ValueError("For privacy, JARVIS can inspect files only inside Desktop, Documents, and Downloads.")
+    if not candidate.is_file():
+        raise ValueError("The selected path is not a regular file.")
+    if _is_sensitive_file(candidate):
+        raise ValueError("This looks like a credential or private-key file. JARVIS will not inspect it.")
+    return candidate
+
+def search_user_files(query: str, folder: str = "all", search_contents: bool = False) -> dict:
+    """Search only common user folders; content search is opt-in and limited to safe text formats."""
+    query = str(query or "").strip().casefold()
+    if not query or len(query) > 100:
+        raise ValueError("Enter a file name or search term between 1 and 100 characters.")
+    roots = allowed_user_roots()
+    selected = list(roots.items()) if folder == "all" else ([(folder, roots[folder])] if folder in roots else [])
+    results: list[dict] = []
+    started = time.monotonic()
+    directories_seen = 0
+    truncated = False
+    for label, root in selected:
+        for current, dirs, files in os.walk(root, topdown=True, followlinks=False):
+            if time.monotonic() - started > 3.0 or len(results) >= 20 or directories_seen >= 700:
+                truncated = True
+                break
+            current_path = Path(current)
+            depth = len(current_path.relative_to(root).parts)
+            dirs[:] = [d for d in dirs if not d.startswith(".") and d.casefold() not in SKIP_DIR_NAMES and depth < 5]
+            directories_seen += 1
+            for filename in files:
+                candidate = current_path / filename
+                if _is_sensitive_file(candidate):
+                    continue
+                match_type = "filename" if query in filename.casefold() else ""
+                snippet = ""
+                try:
+                    stat = candidate.stat()
+                    if not candidate.is_file():
+                        continue
+                    if not match_type and search_contents and candidate.suffix.casefold() in SAFE_TEXT_EXTENSIONS and stat.st_size <= 500_000:
+                        with candidate.open("r", encoding="utf-8", errors="ignore") as handle:
+                            content = handle.read(220_000)
+                        found_at = content.casefold().find(query)
+                        if found_at >= 0:
+                            match_type = "contents"
+                            snippet = re.sub(r"\s+", " ", content[max(0, found_at - 90):found_at + 180]).strip()
+                    if not match_type:
+                        continue
+                    results.append({
+                        "name": filename[:180], "path": str(candidate.resolve()),
+                        "folder": label.title(), "size_bytes": stat.st_size,
+                        "modified": time.strftime("%Y-%m-%d %H:%M", time.localtime(stat.st_mtime)),
+                        "extension": candidate.suffix.lower() or "(no extension)",
+                        "match_type": match_type, "snippet": snippet[:300],
+                    })
+                    if len(results) >= 20:
+                        truncated = True
+                        break
+                except OSError:
+                    continue
+            if truncated:
+                break
+        if truncated:
+            break
+    return {"files": results, "count": len(results), "truncated": truncated,
+            "searched_folders": [name.title() for name, _ in selected], "searched_file_contents": bool(search_contents)}
+
+def inspect_user_file(raw_path: str) -> dict:
+    path = _resolve_approved_file(raw_path)
+    stat = path.stat()
+    result = {
+        "name": path.name, "path": str(path), "extension": path.suffix.lower() or "(no extension)",
+        "size_bytes": stat.st_size, "modified": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)),
+        "created": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_ctime)),
+        "content_preview_available": False,
+        "preview": "",
+    }
+    if path.suffix.lower() in SAFE_TEXT_EXTENSIONS and stat.st_size <= 1_000_000:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            result["preview"] = text[:8000]
+            result["content_preview_available"] = True
+            result["preview_truncated"] = len(text) > 8000
+        except (OSError, UnicodeError):
+            result["preview"] = "The file metadata is available, but its text preview could not be decoded."
+    elif stat.st_size > 1_000_000:
+        result["preview"] = "Content preview is disabled for files larger than 1 MB. File metadata is available."
+    else:
+        result["preview"] = "This file type is not included in the safe text preview list. File metadata is available."
+    return result
 
 
 def _pyautogui():
@@ -250,6 +391,14 @@ def perform_action(action: str, params: dict) -> tuple[bool, str, dict]:
         except Exception as exc:
             return False, f"Window action failed: {type(exc).__name__}.", {}
 
+    if action == "file_search":
+        data = search_user_files(str(params.get("query", "")), str(params.get("folder", "all")), bool(params.get("search_contents", False)))
+        return True, f"Found {data['count']} matching file(s) in approved folders.", data
+
+    if action == "file_info":
+        data = inspect_user_file(str(params.get("path", "")))
+        return True, f"Read file information for {data['name']}.", data
+
     return False, "Unknown action. Nothing was executed.", {}
 
 
@@ -280,6 +429,10 @@ def action_summary(action: str, params: dict) -> str:
         return f"Minimize window: {params.get('title', '')}"
     if action == "window_restore":
         return f"Restore window: {params.get('title', '')}"
+    if action == "file_search":
+        return f"Search {('filenames and safe text contents' if params.get('search_contents') else 'filenames')} for {params.get('query', '')!r} in {params.get('folder', 'all')} (Desktop, Documents, Downloads only)"
+    if action == "file_info":
+        return f"Read approved metadata and safe text preview for: {params.get('path', '')}"
     return "Unknown action"
 
 

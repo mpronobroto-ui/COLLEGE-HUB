@@ -15,6 +15,7 @@ from app.main import (
     normalize_action,
     parse_ai_plan,
     is_code_request,
+    is_explicit_computer_action_request,
     validate_http_url,
     run_local_tool,
     groq_failure_message,
@@ -82,6 +83,8 @@ class GroqOnlyTests(unittest.TestCase):
         }, clear=True)
         self.env.start()
         self.addCleanup(self.env.stop)
+        import app.main as app_main
+        app_main._GROQ_COOLDOWN_UNTIL = 0.0
 
     def test_default_model_chain_contains_only_groq_models(self):
         with patch.dict(os.environ, {"GROQ_MODEL_NAME": ""}, clear=True):
@@ -92,14 +95,17 @@ class GroqOnlyTests(unittest.TestCase):
         with patch.dict(os.environ, {"GROQ_MODEL_NAME": "qwen/qwen3.8-27b", "GROQ_FALLBACK_MODELS": "qwen/qwen3.8-27b,minimaxai/minimax-m2.7,openai/gpt-oss-20b,gemini-3.5-flash"}):
             self.assertEqual(groq_model_chain(), ["qwen/qwen3.8-27b", "minimaxai/minimax-m2.7"])
 
-    def test_api_call_uses_groq_chat_completions_and_json_mode(self):
+    def test_api_call_uses_groq_chat_completions_and_strict_json_schema(self):
         response_json = json.dumps({"kind": "chat", "message": "Hello", "steps": []})
         with patch("app.main.requests.post", return_value=FakeResponse(content=response_json)) as post:
             result = _generate_with_groq_model("hi", {"response_mime_type": "application/json"}, "qwen/qwen3.8-27b")
         self.assertEqual(result.text, response_json)
         self.assertEqual(result.model, "qwen/qwen3.8-27b")
         self.assertEqual(post.call_args.args[0], "https://api.groq.com/openai/v1/chat/completions")
-        self.assertEqual(post.call_args.kwargs["json"]["response_format"], {"type": "json_object"})
+        response_format = post.call_args.kwargs["json"]["response_format"]
+        self.assertEqual(response_format["type"], "json_schema")
+        self.assertTrue(response_format["json_schema"]["strict"])
+        self.assertEqual(response_format["json_schema"]["schema"]["required"], ["kind", "message", "steps"])
         self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer test-groq-key")
 
     def test_conversation_context_is_sent_in_order(self):
@@ -136,6 +142,15 @@ class GroqOnlyTests(unittest.TestCase):
         with patch("app.main._generate_with_groq_model", side_effect=exc) as call:
             with self.assertRaises(GroqAPIError):
                 generate_with_groq("hello")
+        self.assertEqual(call.call_count, 1)
+
+    def test_token_reset_activates_shared_cooldown(self):
+        exc = GroqAPIError(429, '{"type":"tokens","code":"rate_limit_exceeded"}', {"x-ratelimit-reset-tokens": "55s"})
+        with patch("app.main._generate_with_groq_model", side_effect=exc) as call:
+            with self.assertRaises(GroqAPIError):
+                generate_with_groq("hello")
+            with self.assertRaises(GroqAPIError):
+                generate_with_groq("another message")
         self.assertEqual(call.call_count, 1)
 
     def test_invalid_credentials_do_not_waste_time_on_fallbacks(self):
@@ -178,6 +193,21 @@ class GroqOnlyTests(unittest.TestCase):
         }):
             self.assertEqual(groq_model_chain(), ["qwen/qwen3.8-27b"])
 
+    def test_only_explicit_pc_actions_use_json_schema(self):
+        self.assertTrue(is_explicit_computer_action_request("Open Notepad on my laptop"))
+        self.assertTrue(is_explicit_computer_action_request("Find my report in Downloads"))
+        self.assertTrue(is_explicit_computer_action_request("Search my computer for project notes"))
+        self.assertFalse(is_explicit_computer_action_request("How do I open Notepad?"))
+        self.assertFalse(is_explicit_computer_action_request("Write a Python program"))
+
+    def test_normal_chat_uses_plain_text_without_response_schema(self):
+        response = SimpleNamespace(text="Hello! How can I help?", model="qwen/qwen3.8-27b", elapsed_ms=30)
+        with patch("app.main.generate_with_groq", return_value=response) as call:
+            result = parse_ai_plan("hi")
+        self.assertEqual(result["message"], "Hello! How can I help?")
+        self.assertNotIn("response_mime_type", call.call_args.args[1])
+        self.assertLessEqual(call.call_args.args[1]["max_output_tokens"], 600)
+
     def test_code_requests_include_short_followups(self):
         history = [{"role": "user", "content": "Write a Python program to print even numbers."}]
         self.assertTrue(is_code_request("do it", history))
@@ -185,15 +215,44 @@ class GroqOnlyTests(unittest.TestCase):
         self.assertFalse(is_code_request("What is the weather today?"))
 
     def test_code_mode_requests_complete_markdown_code(self):
-        payload = {"kind": "chat", "message": "Here is the program:\n```python filename=even_numbers.py\nfor n in range(2, 11, 2):\n    print(n)\n```", "steps": []}
-        response = SimpleNamespace(text=json.dumps(payload), model="qwen/qwen3.8-27b", elapsed_ms=123)
+        answer = "Here is the program:\n```python filename=even_numbers.py\nfor n in range(2, 11, 2):\n    print(n)\n```"
+        response = SimpleNamespace(text=answer, model="qwen/qwen3.8-27b", elapsed_ms=123)
         with patch("app.main.generate_with_groq", return_value=response) as call:
             result = parse_ai_plan("do it", [{"role": "user", "content": "Write a Python program for even numbers"}])
         self.assertEqual(result["kind"], "chat")
         self.assertIn("```python filename=even_numbers.py", result["message"])
         options = call.call_args.args[1]
-        self.assertEqual(options["max_output_tokens"], 2600)
-        self.assertIn("NEVER tell the user that you cannot write code", options["system_instruction"])
+        self.assertEqual(options["max_output_tokens"], 1400)
+        self.assertNotIn("response_mime_type", options)
+        self.assertIn("complete useful runnable solution", options["system_instruction"])
+
+    def test_specialist_agents_use_role_prompts_and_reasoning_settings(self):
+        from app.main import AGENT_PROFILES, agent_model
+        self.assertIn("marketing", AGENT_PROFILES)
+        self.assertIn("design", AGENT_PROFILES)
+        self.assertEqual(agent_model("coding"), "qwen/qwen3.8-27b")
+        response = SimpleNamespace(text=json.dumps({"kind": "chat", "message": "Done", "steps": []}), model="qwen/qwen3.8-27b", elapsed_ms=5)
+        with patch("app.main.generate_with_groq", return_value=response) as call:
+            result = parse_ai_plan("Build a Python script", agent_id="coding")
+        self.assertEqual(result["agent"], "coding")
+        self.assertEqual(call.call_args.args[1]["reasoning_effort"], "low")
+        self.assertIn("senior software engineer", call.call_args.args[1]["system_instruction"])
+
+    def test_json_validation_400_falls_back_once_to_plain_chat(self):
+        bad_json_mode = GroqAPIError(400, "json_validate_failed failed_generation: cannot generate JSON")
+        plain = SimpleNamespace(text="Here is the answer in plain text.", model="qwen/qwen3.8-27b", elapsed_ms=7)
+        with patch("app.main.generate_with_groq", side_effect=[bad_json_mode, plain]) as call:
+            result = parse_ai_plan("Open Notepad on my laptop")
+        self.assertEqual(result["kind"], "chat")
+        self.assertEqual(result["message"], "Here is the answer in plain text.")
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_args_list[0].args[1]["response_mime_type"], "application/json")
+        self.assertNotIn("response_mime_type", call.call_args_list[1].args[1])
+
+    def test_file_search_action_can_opt_into_safe_content_search(self):
+        action, params = normalize_action("file_search", {"query": "project", "folder": "documents", "search_contents": True})
+        self.assertEqual(action, "file_search")
+        self.assertEqual(params, {"query": "project", "folder": "documents", "search_contents": True})
 
     def test_provider_error_is_reported_without_key_disclosure(self):
         with patch("app.main.generate_with_groq", side_effect=GroqAPIError(429, "quota reached")):

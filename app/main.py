@@ -54,20 +54,81 @@ DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"
 DEFAULT_GROQ_FALLBACKS = ""
 GROQ_CONNECT_TIMEOUT_SECONDS = 3
 GROQ_READ_TIMEOUT_SECONDS = 12
-GROQ_TOTAL_BUDGET_SECONDS = 32
-GROQ_MAX_HISTORY_MESSAGES = 8
-GROQ_MAX_MESSAGE_CHARS = 2400
-GROQ_MAX_CONTEXT_CHARS = 12000
+GROQ_TOTAL_BUDGET_SECONDS = 28
+# Keep prompts compact: the user's Render screenshot shows a tight tokens/minute window.
+GROQ_MAX_HISTORY_MESSAGES = 4
+GROQ_MAX_MESSAGE_CHARS = 1100
+GROQ_MAX_CONTEXT_CHARS = 4200
 GROQ_MAX_RETRIES_PER_MODEL = 1
+GROQ_CHAT_OUTPUT_TOKENS = 600
+GROQ_CODE_OUTPUT_TOKENS = 1400
+GROQ_PLAN_OUTPUT_TOKENS = 420
 _GROQ_REQUEST_SEMAPHORE = threading.BoundedSemaphore(value=1)
+_GROQ_COOLDOWN_LOCK = threading.Lock()
+_GROQ_COOLDOWN_UNTIL = 0.0
 GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions"
+
+# Qwen 3.8 on Groq supports strict JSON Schema output. Using JSON Object Mode
+# caused intermittent `json_validate_failed` / `failed_generation` HTTP 400s
+# in the deployed app. Strict schema constrains the response format instead.
+GROQ_RESPONSE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "kind": {"type": "string", "enum": ["chat", "plan"]},
+        "message": {"type": "string"},
+        "steps": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "action": {"type": "string", "enum": [
+                        "open_app", "open_url", "system_info", "type_text", "press_key",
+                        "mouse_move", "mouse_click", "window_list", "window_focus",
+                        "window_minimize", "window_restore", "file_search", "file_info"
+                    ]},
+                    "params_json": {"type": "string"}
+                },
+                "required": ["action", "params_json"],
+                "additionalProperties": False
+            }
+        }
+    },
+    "required": ["kind", "message", "steps"],
+    "additionalProperties": False
+}
+
+AGENT_PROFILES: dict[str, dict[str, str]] = {
+    "general": {"name": "JARVIS General", "model_env": "GROQ_AGENT_MODEL_GENERAL", "instruction": "Be a clear, reliable general assistant. Solve the user's task directly, explain assumptions, and format the answer for easy reading."},
+    "coding": {"name": "Code Engineer", "model_env": "GROQ_AGENT_MODEL_CODING", "reasoning_effort": "low", "instruction": "Act as a senior software engineer. Produce complete runnable code, sensible project structure, comments, validation, error handling, and setup/run commands. Debug the actual error rather than guessing. Never claim code was executed unless it was."},
+    "data": {"name": "Data Analyst", "model_env": "GROQ_AGENT_MODEL_DATA", "reasoning_effort": "low", "instruction": "Act as a careful data analyst. Explain methods, assumptions, data quality, trends, and limitations. Do not invent statistics. Ask for a file or dataset when needed."},
+    "tutor": {"name": "Study Tutor", "model_env": "GROQ_AGENT_MODEL_TUTOR", "reasoning_effort": "low", "instruction": "Act as a patient tutor. Teach step by step, use simple examples, check understanding, and adapt explanations to a learner. Do not jump over important steps."},
+    "planner": {"name": "Project Planner", "model_env": "GROQ_AGENT_MODEL_PLANNER", "reasoning_effort": "low", "instruction": "Act as a practical product and project planner. Turn goals into requirements, architecture, milestones, dependencies, risks, and a realistic implementation sequence."},
+    "writer": {"name": "Content Writer", "model_env": "GROQ_AGENT_MODEL_WRITER", "reasoning_effort": "none", "instruction": "Act as a professional editor and content writer. Match the requested audience, tone, length, and format. Deliver polished, ready-to-use writing."},
+    "research": {"name": "Research Analyst", "model_env": "GROQ_AGENT_MODEL_RESEARCH", "reasoning_effort": "low", "instruction": "Act as a research analyst. Separate established facts, assumptions, and uncertainty. Do not claim to have searched the live web unless a live search tool result is actually provided."},
+    "computer": {"name": "Computer Assistant", "model_env": "GROQ_AGENT_MODEL_COMPUTER", "reasoning_effort": "none", "instruction": "Act as a Windows computer assistant. You may propose only the explicit allowlisted companion actions described below. File search is limited to Desktop, Documents, and Downloads. File inspection is user-approved and blocks credential/secret files. Never claim an action or file inspection occurred before its result is returned."},
+    "travel": {"name": "Travel Planner", "model_env": "GROQ_AGENT_MODEL_TRAVEL", "reasoning_effort": "none", "instruction": "Act as a travel planner. Build practical itineraries and budgets, distinguish estimates from verified current facts, and state when live opening hours, prices, or transport details need verification."},
+    "marketing": {"name": "YouTube & Marketing Creator", "model_env": "GROQ_AGENT_MODEL_MARKETING", "reasoning_effort": "low", "instruction": "Act as a video and digital marketing strategist. Create strong YouTube hooks, scripts, titles, descriptions, SEO keyword ideas, content calendars, and platform-specific social posts. Do not promise performance or invent analytics."},
+    "design": {"name": "UI & Brand Designer", "model_env": "GROQ_AGENT_MODEL_DESIGN", "reasoning_effort": "low", "instruction": "Act as a senior UI/UX and brand designer. Turn goals into accessible design systems, page layouts, component specs, responsive behavior, visual hierarchy, color and typography guidance, and implementation-ready HTML/CSS suggestions. Be specific and practical."},
+}
+
+BLOCKED_MODEL_FRAGMENTS = ("openai/", "gpt-oss", "gemini")
+
+def agent_model(agent_id: str | None) -> str:
+    profile = AGENT_PROFILES.get(agent_id or "general", AGENT_PROFILES["general"])
+    configured = os.getenv(profile.get("model_env", ""), "").strip() if profile.get("model_env") else ""
+    candidate = configured or os.getenv("GROQ_MODEL_NAME", "").strip() or DEFAULT_GROQ_MODEL
+    lowered = candidate.lower()
+    if any(fragment in lowered for fragment in BLOCKED_MODEL_FRAGMENTS):
+        logger.warning("Ignoring blocked model configured for agent=%s", agent_id)
+        return os.getenv("GROQ_MODEL_NAME", "").strip() or DEFAULT_GROQ_MODEL
+    return candidate
 
 # JARVIS does not export OpenTelemetry from FastAPI. Disable the built-in
 # request telemetry explicitly so externally injected OpenTelemetry providers
 # cannot break request handling (including Render's /api/health checks).
 app = FastAPI(
     title="JARVIS AI",
-    version="4.2.1",
+    version="4.4.2",
     telemetry={
         "tracing": False,
         "metrics": False,
@@ -87,7 +148,7 @@ login_attempts: dict[str, dict[str, Any]] = {}
 ALLOWED_ACTIONS = {
     "open_app", "open_url", "system_info", "type_text", "press_key",
     "mouse_move", "mouse_click", "window_list", "window_focus",
-    "window_minimize", "window_restore",
+    "window_minimize", "window_restore", "file_search", "file_info",
 }
 ALLOWED_APPS = {"calculator", "notepad", "file_manager"}
 ALLOWED_KEYS = {
@@ -105,6 +166,7 @@ class ChatRequest(BaseModel):
     message: str = Field(min_length=1, max_length=8000)
     history: list[ConversationMessage] = Field(default_factory=list, max_length=10)
     client_timezone: str | None = Field(default=None, max_length=80)
+    agent_id: Literal["general", "coding", "data", "tutor", "planner", "writer", "research", "computer", "travel", "marketing", "design"] = "general"
 
 
 class FileCreateRequest(BaseModel):
@@ -243,14 +305,16 @@ def safe_workspace_path(name: str) -> Path:
     return candidate
 
 
-def groq_model_chain() -> list[str]:
+def groq_model_chain(preferred_model: str | None = None) -> list[str]:
     """Return allowed Groq-hosted model IDs, excluding OpenAI and Gemini models."""
-    primary = os.getenv("GROQ_MODEL_NAME", "").strip() or DEFAULT_GROQ_MODEL
+    configured_primary = os.getenv("GROQ_MODEL_NAME", "").strip() or DEFAULT_GROQ_MODEL
+    primary = preferred_model or configured_primary
     raw_fallbacks = os.getenv("GROQ_FALLBACK_MODELS")
     if raw_fallbacks is None:
         raw_fallbacks = DEFAULT_GROQ_FALLBACKS
     chain: list[str] = []
-    for raw_name in [primary, *raw_fallbacks.split(",")]:
+    preferred_fallbacks = [configured_primary] if preferred_model and configured_primary != preferred_model else []
+    for raw_name in [primary, *raw_fallbacks.split(","), *preferred_fallbacks]:
         name = raw_name.strip()
         if not name or name in chain:
             continue
@@ -360,7 +424,10 @@ def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, mode
         "max_completion_tokens": int(options.get("max_output_tokens", 1200)),
     }
     if options.get("response_mime_type") == "application/json":
-        payload["response_format"] = {"type": "json_object"}
+        payload["response_format"] = {
+            "type": "json_schema",
+            "json_schema": {"name": "jarvis_response", "strict": True, "schema": GROQ_RESPONSE_SCHEMA},
+        }
     # Qwen's default no-reasoning mode is fastest for normal chat. We deliberately
     # do not send vendor-specific reasoning parameters unless explicitly configured.
     if options.get("reasoning_effort"):
@@ -374,7 +441,7 @@ def _generate_with_groq_model(contents: Any, config: dict[str, Any] | None, mode
         timeout=(GROQ_CONNECT_TIMEOUT_SECONDS, int(options.get("read_timeout_seconds", GROQ_READ_TIMEOUT_SECONDS))),
     )
     if response.status_code >= 400:
-        detail = response.text[:500].replace(api_key, "[REDACTED_GROQ_API_KEY]")
+        detail = response.text[:1800].replace(api_key, "[REDACTED_GROQ_API_KEY]")
         raise GroqAPIError(response.status_code, detail, dict(response.headers))
     try:
         data = response.json()
@@ -393,10 +460,15 @@ def generate_with_groq(contents: Any, config: dict[str, Any] | None = None):
     if not os.getenv("GROQ_API_KEY", "").strip():
         raise RuntimeError("GROQ_API_KEY is not configured")
 
+    cooldown_left = _groq_cooldown_remaining()
+    if cooldown_left > 0.25:
+        wait_text = f"{max(1, round(cooldown_left))} second(s)"
+        raise GroqAPIError(429, f"Groq rate-limit cooldown is active. Retry in {wait_text}.", {"retry-after": str(cooldown_left), "x-ratelimit-reset-tokens": str(cooldown_left)})
+
     if not _GROQ_REQUEST_SEMAPHORE.acquire(timeout=4):
         raise RuntimeError("JARVIS is already processing another AI request. Wait a moment and try again.")
     try:
-        models = groq_model_chain()
+        models = groq_model_chain((config or {}).get("preferred_model"))
         deadline = time.monotonic() + GROQ_TOTAL_BUDGET_SECONDS
         last_exc: Exception | None = None
         for index, model in enumerate(models, start=1):
@@ -429,10 +501,20 @@ def generate_with_groq(contents: Any, config: dict[str, Any] | None = None):
                         break
                     wait_seconds: float | None = None
                     if status == 429:
-                        # Short token/minute resets can recover quickly; daily/request quotas cannot.
+                        # Retry only a short provider-directed reset once. If it still fails,
+                        # cool down all requests to this Groq organization instead of spamming it.
                         if retry_after is not None and retry_after <= 4 and attempt < GROQ_MAX_RETRIES_PER_MODEL:
-                            wait_seconds = retry_after + 0.15
+                            wait_seconds = retry_after + 0.2
                         else:
+                            token_reset = _parse_duration_seconds(headers.get("x-ratelimit-reset-tokens"))
+                            request_reset = _parse_duration_seconds(headers.get("x-ratelimit-reset-requests"))
+                            body_lower = str(exc).lower()
+                            cooldown = retry_after
+                            if '"type": "tokens"' in body_lower or '"type":"tokens"' in body_lower:
+                                cooldown = max(cooldown or 0, token_reset or 0) or None
+                            elif '"type": "requests"' in body_lower or '"type":"requests"' in body_lower:
+                                cooldown = max(cooldown or 0, request_reset or 0) or None
+                            _set_groq_cooldown(cooldown or token_reset or 8.0)
                             break
                     elif status == 498:
                         wait_seconds = 1.0 if attempt < GROQ_MAX_RETRIES_PER_MODEL else None
@@ -463,13 +545,20 @@ def groq_failure_message(exc: Exception) -> str:
     if status in {401, 403}:
         return "Groq rejected GROQ_API_KEY. Create a new Groq API key and update it in Render → Environment."
     if status == 429:
+        headers = getattr(exc, "headers", {}) or {}
+        token_reset = _parse_duration_seconds(headers.get("x-ratelimit-reset-tokens"))
+        request_reset = _parse_duration_seconds(headers.get("x-ratelimit-reset-requests"))
         wait = groq_retry_after_seconds(exc)
-        if wait is not None and wait >= 60:
-            minutes = max(1, round(wait / 60))
-            return f"Groq's usage quota is exhausted or resetting. Groq reports a reset in about {minutes} minute(s). Check Groq Console → Limits and Usage; JARVIS cannot bypass provider quotas."
+        if token_reset is not None and token_reset <= 3600:
+            return f"Groq's token-per-minute limit was reached. Its token window resets in about {max(1, round(token_reset))} second(s). JARVIS has paused new requests during this reset to avoid repeated failures."
+        if request_reset is not None:
+            minutes = max(1, round(request_reset / 60))
+            return f"Groq's request/day quota was reached. Its request window resets in about {minutes} minute(s). Check Groq Console → Limits and Usage."
         if wait is not None:
-            return f"Groq rate limit reached. JARVIS waited/retried where possible; Groq indicates another retry in about {max(1, round(wait))} second(s). Please try again shortly."
+            return f"Groq rate limit reached. Wait about {max(1, round(wait))} second(s), then retry. JARVIS will not send repeated requests while the provider is limiting access."
         return "Groq rate limit or usage quota reached (HTTP 429). Check Groq Console → Limits and Usage. JARVIS stopped retrying to avoid worsening the limit."
+    if _groq_json_validation_error(exc):
+        return "Groq could not form a safe computer-action plan in its structured format. No computer action was run. Please retry with a shorter, clearer command or use the My Computer controls. Ordinary chat and code requests do not use structured JSON mode."
     if status == 404:
         return "Groq could not find the configured model. Check GROQ_MODEL_NAME against Groq's active model list."
     if status == 498:
@@ -556,6 +645,20 @@ def normalize_action(action: str, params: dict[str, Any]) -> tuple[str, dict[str
                 raise HTTPException(400, "Choose a window title first.")
             clean["title"] = title.strip()
         return action, clean
+    if action == "file_search":
+        query = params.get("query", "")
+        if not isinstance(query, str) or not query.strip() or len(query.strip()) > 100:
+            raise HTTPException(400, "Enter a file name or search term (1–100 characters).")
+        folder = str(params.get("folder", "all")).lower()
+        if folder not in {"all", "desktop", "documents", "downloads"}:
+            raise HTTPException(400, "Choose Desktop, Documents, Downloads, or all allowed folders.")
+        search_contents = bool(params.get("search_contents", False))
+        return action, {"query": query.strip(), "folder": folder, "search_contents": search_contents}
+    if action == "file_info":
+        path = params.get("path", "")
+        if not isinstance(path, str) or not path.strip() or len(path) > 1000:
+            raise HTTPException(400, "Select a file path from the approved file search results.")
+        return action, {"path": path.strip()}
     return action, {}
 
 
@@ -740,67 +843,172 @@ def is_code_request(message: str, history: list[dict[str, str]] | None = None) -
     return any(re.search(pattern, text) for pattern in patterns)
 
 
-def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None) -> dict[str, Any]:
+def is_explicit_computer_action_request(message: str) -> bool:
+    """Only route clear, imperative local-computer requests to the action planner."""
+    text = re.sub(r"\s+", " ", str(message or "").strip().lower())
+    if not text:
+        return False
+    # Questions asking for instructions should receive a normal explanation, not execute a plan.
+    if re.match(r"^(how do i|how can i|how to|can you explain|explain how|tell me how|what is the way to)\b", text):
+        return False
+    local_targets = r"(?:my\s+(?:windows\s+)?(?:pc|computer|laptop)|this\s+computer|this\s+laptop|desktop|downloads?|documents?|file\s+explorer|notepad|calculator|browser|open\s+windows?|files?|folders?)"
+    action_verbs = r"(?:open|launch|start|close|minimi[sz]e|restore|focus|switch|type|press|click|move|list|show|search|find|locate|inspect|read|summari[sz]e)"
+    if re.search(rf"\b{action_verbs}\b.{{0,100}}\b{local_targets}\b", text):
+        return True
+    if re.search(r"\b(?:run|execute)\b.{0,50}\b(?:shell|powershell|command|script)\b", text):
+        return True
+    if re.search(r"\b(?:on|using|from|in)\s+my\s+(?:windows\s+)?(?:pc|computer|laptop)\b", text) and re.search(rf"\b{action_verbs}\b", text):
+        return True
+    # Natural requests such as "what is in my Downloads folder?" are explicit local file queries.
+    if re.search(r"\b(?:what(?:'s| is) in|show me|find me|search my|list my|inspect my|read my|summari[sz]e my)\b.{0,80}\b(?:pc|computer|laptop|desktop|downloads?|documents?|files?|folders?)\b", text):
+        return True
+    return False
+
+
+def _groq_cooldown_remaining() -> float:
+    with _GROQ_COOLDOWN_LOCK:
+        return max(0.0, _GROQ_COOLDOWN_UNTIL - time.monotonic())
+
+
+def _set_groq_cooldown(seconds: float | None) -> None:
+    global _GROQ_COOLDOWN_UNTIL
+    if seconds is None or seconds <= 0:
+        return
+    with _GROQ_COOLDOWN_LOCK:
+        _GROQ_COOLDOWN_UNTIL = max(_GROQ_COOLDOWN_UNTIL, time.monotonic() + min(seconds, 3600.0))
+
+
+def _groq_json_validation_error(exc: Exception) -> bool:
+    if groq_error_status(exc) != 400:
+        return False
+    text = str(exc).lower()
+    return any(term in text for term in ("json_validate_failed", "failed_generation", "response_format", "structured output", "json schema"))
+
+
+def parse_ai_plan(message: str, history: list[dict[str, str]] | None = None, agent_id: str = "general") -> dict[str, Any]:
+    """Use normal text completions for chat; request strict JSON only for explicit PC actions."""
     if not os.getenv("GROQ_API_KEY", "").strip():
         return {"kind": "chat", "message": "Groq is not configured. Add GROQ_API_KEY in Render Environment."}
+    agent_id = agent_id if agent_id in AGENT_PROFILES else "general"
+    profile = AGENT_PROFILES[agent_id]
     code_mode = is_code_request(message, history)
-    instruction = """You are JARVIS, a capable browser-based AI assistant with a local companion and private workspace. Return only a valid JSON object with exactly these keys: kind ('chat' or 'plan'), message (string), steps (array). For normal questions use kind='chat', put the answer in message, and steps=[]. Never invent current date, time, or weather; deterministic live tools handle those requests, and if live data is unavailable clearly say so. For computer-control tasks use kind='plan', explain the plan briefly in message, and return at most 5 sequential steps. Every step is an object with action and params. ALLOWED computer actions and parameters only: open_app {app: calculator|notepad|file_manager}; open_url {url: public http/https URL}; system_info {}; type_text {text: 1-300 single-line ASCII characters, target_app: notepad}; press_key {key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser (except ALT+TAB)}; mouse_move {x: integer,y: integer}; mouse_click {x: integer,y: integer}; window_list {}; window_focus {title: string}; window_minimize {title: string}; window_restore {title: string}. Never claim a computer action has happened before approval and confirmation. Each computer step requires approval in the browser and a second approval in the companion terminal. Do not execute code, run shell commands, or access arbitrary files on the user's computer. However, you ARE able to write, explain, debug, and provide complete runnable code directly in your chat response. NEVER tell the user that you cannot write code or cannot create a program. For code requests, answer with kind='chat' and put the entire solution in the message using Markdown fenced code blocks. For every other requested deliverable (letters, reports, plans, explanations, formulas, tables, outlines, messages, and similar work), include the complete useful content directly in the chat message rather than merely describing what could be created or sending the user to another page. Include the filename in the fence where possible, e.g. ```python filename=even_numbers.py. Add concise run instructions and explain assumptions. For multiple files, give one named code block per file. Do not claim the program has been run, tested, or saved unless that actually occurred. If the user wants a file, explain that they can use the code block's Download or Save to My Files controls. If the user asks for unsupported computer automation or sensitive activity, explain that you cannot automate it and return kind='chat'. Never invent window titles or mouse coordinates; ask for the missing information. For text entry through the companion, only propose type_text when the exact text is clear."""
+    computer_action = is_explicit_computer_action_request(message)
+
+    base_instruction = f"""You are JARVIS, a capable and practical browser-based AI assistant.
+Answer the user directly in natural language. Do not return JSON, XML, or tool-call syntax. For code requests, write the complete solution in Markdown fenced code blocks, include a sensible filename, and give concise run instructions. Do not claim that code was executed, saved, or tested unless a tool result confirms it. Do not invent current time, current weather, live prices, or web-search results; say when a live lookup is unavailable. Do not claim to have inspected the user's computer or files unless the paired Windows companion returns a result.
+ACTIVE SPECIALIST: {profile['name']}. {profile['instruction']}
+"""
+
     if code_mode:
-        instruction += "\nCODE TASK CONTEXT: The current request or recent conversation asks for programming help. Do the coding task now; do not ask whether the user wants you to proceed. Give a complete, useful implementation rather than merely describing an approach."
+        base_instruction += "\nProgramming task: provide a complete useful runnable solution. Prefer one coherent answer over asking unnecessary follow-up questions."
+
+    if computer_action:
+        instruction = f"""You are JARVIS, preparing an approval-based action plan for the user's paired Windows computer.
+Return exactly one JSON object matching the strict schema. Root keys are kind ('chat' or 'plan'), message (string), and steps (array). For a clear explicit local-computer command, use kind='plan' and no more than five sequential steps. If the action is ambiguous or unsupported, use kind='chat' and explain the limitation.
+Allowed actions and exact params: open_app {{app: calculator|notepad|file_manager}}; open_url {{url: public http/https URL}}; system_info {{}}; type_text {{text: 1-300 single-line ASCII characters, target_app: notepad}}; press_key {{key: ENTER|TAB|ESC|UP|DOWN|LEFT|RIGHT|F5|CTRL+L|CTRL+T|ALT+TAB, target_app: notepad|calculator|browser except ALT+TAB}}; mouse_move {{x: integer,y: integer}}; mouse_click {{x: integer,y: integer}}; window_list {{}}; window_focus {{title: string}}; window_minimize {{title: string}}; window_restore {{title: string}}; file_search {{query: filename or term, folder: all|desktop|documents|downloads, search_contents: boolean}}; file_info {{path: exact path returned by file_search}}.
+File search is limited to Desktop, Documents and Downloads. Content search is opt-in and only safe text/code files are searched. Metadata and previews are available only for allowed ordinary files; secrets, credential files, hidden files and private keys are blocked. Never invent file paths, window titles or coordinates. Ask the user to search first when a path is not known.
+Never propose shell commands, PowerShell, scripts, arbitrary Python, software installation, file deletion, security changes, payments, unattended clicking, or unrestricted keyboard/mouse automation. Never claim a computer action happened before browser approval, a second visible local-terminal approval, and the actual result. The action plan will be validated server-side and cannot bypass either approval.
+ACTIVE SPECIALIST: {profile['name']}. {profile['instruction']}
+"""
+    else:
+        instruction = base_instruction
+
+    context = _trim_conversation_context([
+        {"role": item.get("role"), "content": str(item.get("content", ""))[:GROQ_MAX_MESSAGE_CHARS]}
+        for item in (history or [])[-GROQ_MAX_HISTORY_MESSAGES:]
+        if item.get("role") in {"user", "assistant"} and str(item.get("content", "")).strip()
+    ])
+    context.append({"role": "user", "content": message[:GROQ_MAX_MESSAGE_CHARS * 2]})
+    output_tokens = GROQ_PLAN_OUTPUT_TOKENS if computer_action else (GROQ_CODE_OUTPUT_TOKENS if code_mode else GROQ_CHAT_OUTPUT_TOKENS)
+    config: dict[str, Any] = {
+        "system_instruction": instruction,
+        "temperature": 0.2 if computer_action else 0.55,
+        "max_output_tokens": output_tokens,
+        "read_timeout_seconds": 12 if not code_mode else 18,
+        "preferred_model": agent_model(agent_id),
+        "reasoning_effort": profile.get("reasoning_effort", "none"),
+    }
+    if computer_action:
+        config["response_mime_type"] = "application/json"
+
+    model_used = None
+    latency_ms = None
     try:
-        context = [
-            {"role": item.get("role"), "content": str(item.get("content", ""))[:6000]}
-            for item in (history or [])[-16:]
-            if item.get("role") in {"user", "assistant"} and str(item.get("content", "")).strip()
-        ]
-        context.append({"role": "user", "content": message})
-        response = generate_with_groq(
-            context,
-            {
-                "response_mime_type": "application/json",
-                "system_instruction": instruction,
-                "temperature": 0.2,
-                "max_output_tokens": 2600 if code_mode else 900,
-                "read_timeout_seconds": 12 if code_mode else GROQ_READ_TIMEOUT_SECONDS,
-            },
-        )
+        try:
+            response = generate_with_groq(context, config)
+        except GroqAPIError as exc:
+            if not computer_action or not _groq_json_validation_error(exc):
+                raise
+            # If the provider rejects the action schema, return a normal explanation.
+            # No actions are parsed or executed from an unconstrained recovery response.
+            recovery_config = dict(config)
+            recovery_config.pop("response_mime_type", None)
+            recovery_config["max_output_tokens"] = 350
+            recovery_config["system_instruction"] = (
+                "You are JARVIS. The structured local-computer action plan was rejected. "
+                "Reply briefly in plain language that no action was executed, and ask the user "
+                "to use the My Computer panel or make the command shorter. Do not output JSON or propose action steps."
+            )
+            response = generate_with_groq(context, recovery_config)
+            model_used = getattr(response, "model", None)
+            latency_ms = getattr(response, "elapsed_ms", None)
+            return {"kind": "chat", "message": str(response.text or "The action could not be prepared safely."),
+                    "model": model_used, "latency_ms": latency_ms, "agent": agent_id}
+
         model_used = getattr(response, "model", None)
         latency_ms = getattr(response, "elapsed_ms", None)
+        raw_text = str(response.text or "").strip()
+        if not computer_action:
+            # Ordinary questions and code answers are plain text, avoiding JSON-schema
+            # validation failures and reducing prompt overhead for the common case.
+            return {"kind": "chat", "message": raw_text or "JARVIS could not prepare a response.",
+                    "model": model_used, "latency_ms": latency_ms, "agent": agent_id}
+
+        if raw_text.startswith("```"):
+            raw_text = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text, flags=re.IGNORECASE)
         try:
-            raw = json.loads(response.text or "{}")
+            raw = json.loads(raw_text or "{}")
         except json.JSONDecodeError:
-            # The model answered but not as clean JSON (for example a truncated reply): show it as chat text.
-            return {"kind": "chat", "message": str(response.text or "JARVIS could not prepare a response.")[:16000], "model": model_used, "latency_ms": latency_ms}
+            return {"kind": "chat", "message": raw_text or "I couldn't prepare a safe computer action.",
+                    "model": model_used, "latency_ms": latency_ms, "agent": agent_id}
+        if not isinstance(raw, dict):
+            return {"kind": "chat", "message": raw_text, "model": model_used, "latency_ms": latency_ms, "agent": agent_id}
         kind = raw.get("kind")
-        answer = str(raw.get("message", "JARVIS could not prepare a response."))[:16000]
+        answer = str(raw.get("message", "I couldn't prepare a safe computer action."))[:16000]
         if kind != "plan":
-            return {"kind": "chat", "message": answer, "model": model_used, "latency_ms": latency_ms}
+            return {"kind": "chat", "message": answer, "model": model_used, "latency_ms": latency_ms, "agent": agent_id}
         raw_steps = raw.get("steps", [])
         if not isinstance(raw_steps, list) or not raw_steps or len(raw_steps) > 5:
-            return {"kind": "chat", "message": answer or "I couldn't create a valid task plan.", "model": model_used, "latency_ms": latency_ms}
+            return {"kind": "chat", "message": answer or "I couldn't create a valid task plan.",
+                    "model": model_used, "latency_ms": latency_ms, "agent": agent_id}
         steps = []
         for item in raw_steps:
             if not isinstance(item, dict):
                 raise ValueError("Invalid task step")
-            action, params = normalize_action(str(item.get("action", "")), item.get("params", {}) if isinstance(item.get("params"), dict) else {})
+            params_value = item.get("params_json", item.get("params", {}))
+            if isinstance(params_value, str):
+                params = json.loads(params_value or "{}")
+            elif isinstance(params_value, dict):
+                params = params_value
+            else:
+                raise ValueError("Invalid task parameters")
+            if not isinstance(params, dict):
+                raise ValueError("Task parameters must be an object")
+            action, params = normalize_action(str(item.get("action", "")), params)
             steps.append({"action": action, "params": params})
-        return {"kind": "plan", "message": answer, "steps": steps, "model": model_used, "latency_ms": latency_ms}
-    except (HTTPException, ValueError, TypeError, KeyError):
-        return {"kind": "chat", "message": "I couldn't create a safe action plan from that request. Try making the task more specific, or use the approved controls in My computer.", "model": locals().get("model_used"), "latency_ms": locals().get("latency_ms")}
+        return {"kind": "plan", "message": answer, "steps": steps, "model": model_used,
+                "latency_ms": latency_ms, "agent": agent_id}
+    except (HTTPException, ValueError, TypeError, KeyError, json.JSONDecodeError):
+        return {"kind": "chat", "message": "I couldn't create a safe action plan from that request. Try a shorter, more specific command, or use the approved controls in My computer.",
+                "model": locals().get("model_used"), "latency_ms": locals().get("latency_ms"), "agent": agent_id}
     except Exception as exc:
-        # Log the actionable provider error without exposing the configured API key.
         error_text = str(exc).replace(os.getenv("GROQ_API_KEY", "__NO_KEY__"), "[REDACTED_GROQ_API_KEY]")[:1200]
-        model_names = ", ".join(groq_model_chain())
+        model_names = ", ".join(groq_model_chain(config.get("preferred_model")))
         status = groq_error_status(exc)
-        logger.error(
-            "AI planner request failed (groq_models=%s, exception=%s, status=%s): %s",
-            model_names, type(exc).__name__, status, error_text,
-        )
-        audit_event(
-            "ai_planning_error", status="error",
-            detail=f"AI planner failed: {type(exc).__name__} status={status} (groq_models={model_names})",
-        )
-        return {"kind": "chat", "message": groq_failure_message(exc), "model": None, "latency_ms": None}
+        logger.error("AI planner request failed (agent=%s, groq_models=%s, exception=%s, status=%s): %s",
+                     agent_id, model_names, type(exc).__name__, status, error_text)
+        audit_event("ai_planning_error", status="error", detail=f"AI planning failed: {type(exc).__name__} status={status} agent={agent_id}")
+        return {"kind": "chat", "message": groq_failure_message(exc), "model": None, "latency_ms": None, "agent": agent_id}
 
 
 @app.middleware("http")
@@ -843,9 +1051,11 @@ async def check_groq(_: str = Depends(require_auth)):
 async def health():
     groq_configured = bool(os.getenv("GROQ_API_KEY", "").strip())
     models = groq_model_chain() if groq_configured else []
-    return {"ok": True, "ai_configured": groq_configured, "ai_provider": "Groq" if groq_configured else None,
+    return {"ok": True, "version": "4.4.2", "ai_configured": groq_configured, "ai_provider": "Groq" if groq_configured else None,
             "ai_providers": ["groq"] if groq_configured else [], "ai_models": models,
             "groq_model": models[0] if models else None, "groq_fallback_count": max(0, len(models) - 1),
+            "groq_cooldown_seconds": round(_groq_cooldown_remaining(), 1),
+            "ai_agents": {key: {"name": value["name"], "model": agent_model(key), "reasoning_effort": value.get("reasoning_effort", "none")} for key, value in AGENT_PROFILES.items()},
             "auth_configured": auth_is_configured(), "hosting": "render" if IS_RENDER else "local",
             "workspace_persistent": bool(os.getenv("JARVIS_PERSISTENT_DIR"))}
 
@@ -886,8 +1096,8 @@ async def chat(body: ChatRequest, _: str = Depends(require_auth)):
     if direct:
         return direct
     history = [{"role": item.role, "content": item.content} for item in body.history[-16:]]
-    result = await asyncio.to_thread(parse_ai_plan, message, history)
-    ai_meta = {"provider": "Groq", "model": result.get("model"), "latency_ms": result.get("latency_ms")}
+    result = await asyncio.to_thread(parse_ai_plan, message, history, body.agent_id)
+    ai_meta = {"provider": "Groq", "model": result.get("model"), "latency_ms": result.get("latency_ms"), "agent": result.get("agent", body.agent_id)}
     if result.get("kind") == "plan":
         audit_event("task_plan_created", status="pending", detail=f"{len(result['steps'])} approved-action step(s) proposed")
         return {"type": "task_plan", "message": result["message"], "steps": result["steps"], "ai": ai_meta}

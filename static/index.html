@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#080e19">
   <meta name="description" content="JARVIS private AI workspace powered entirely by Groq.">
-  <title>JARVIS AI v4.2 — Live Data & Reliability</title>
-  <link rel="stylesheet" href="/static/style.css?v=4.2.0">
+  <title>JARVIS AI v4.4.2 — Intelligent Workspace</title>
+  <link rel="stylesheet" href="/static/style.css?v=4.4.2">
 </head>
 <body>
 <div id="loginScreen" class="login-screen">
@@ -26,7 +26,7 @@
 
 <div class="app-shell" id="appShell" hidden>
   <aside class="icon-rail" aria-label="Main navigation">
-    <div class="rail-brand" title="JARVIS">J<span></span></div>
+    <div class="rail-brand" title="JARVIS navigation" aria-label="JARVIS navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="3"></rect><path d="M9 3.8v16.4"></path></svg><span></span></div>
     <nav class="rail-nav">
       <button class="rail-link nav active" data-panel="chat" title="Chat" aria-label="Chat"><span>✧</span><small>Chat</small></button>
       <button class="rail-link nav" data-panel="analysis" title="Data studio" aria-label="Data studio"><span>▥</span><small>Data</small></button>
@@ -39,20 +39,25 @@
   </aside>
 
   <aside class="sidebar" id="conversationSidebar">
-    <div class="sidebar-head"><div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div><span class="version-tag">AI WORKSPACE</span></div>
+    <div class="sidebar-head"><div class="brand"><div class="brand-mark">J<span></span></div><div><b>JARVIS</b><small>PERSONAL INTELLIGENCE</small></div></div><span class="version-tag">AI WORKSPACE · v4.4.2</span></div>
     <button class="new-chat" id="newChat"><span>＋</span> New chat <kbd>⌘ K</kbd></button>
     <div class="sidebar-search-wrap"><input id="historySearch" class="history-search" type="search" placeholder="⌕  Search chats…" aria-label="Search conversations"><button class="search-shortcut" type="button" title="Focus chat search" id="focusSearch">⌕</button></div>
     <div class="history-head"><span class="side-label">RECENT CHATS</span><span class="history-count" id="historyCount">0</span></div>
     <div id="historyList" class="history-list"><div class="history-empty">Your conversations will appear here.</div></div>
+    <button id="historyMore" class="history-more" type="button" hidden>View all chats</button>
     <div class="sidebar-divider"></div>
-    <div class="agents-heading"><div><span class="side-label">YOUR AI AGENTS</span><small>Quick-start assistants</small></div><span class="agent-count">06</span></div>
+    <div class="agents-heading"><div><span class="side-label">YOUR AI AGENTS</span><small>Specialist workflows · live Groq model</small></div><span class="agent-count">10</span></div>
     <div class="agent-list" id="agentList">
-      <button class="agent-card" data-prompt="Act as my senior programming mentor. Help me write, debug and understand complete runnable code. Start by asking what I want to build only when essential details are missing."><span class="agent-avatar avatar-code">⌘</span><span class="agent-info"><b>Coding Help</b><small>Build apps, scripts and projects</small></span><span class="agent-status"></span></button>
-      <button class="agent-card" data-prompt="Act as a data analyst. Help me inspect datasets, choose appropriate methods, explain findings and create clear reports."><span class="agent-avatar avatar-data">▥</span><span class="agent-info"><b>Data Analyst</b><small>Understand data and trends</small></span><span class="agent-status"></span></button>
-      <button class="agent-card" data-prompt="Act as my study tutor. Explain topics step by step, use examples, and quiz me when useful."><span class="agent-avatar avatar-study">✎</span><span class="agent-info"><b>Study Tutor</b><small>Learn and practise concepts</small></span><span class="agent-status"></span></button>
-      <button class="agent-card" data-prompt="Act as a product and project planner. Help me turn an idea into requirements, architecture, milestones, risks and an implementation plan."><span class="agent-avatar avatar-plan">◇</span><span class="agent-info"><b>Project Planner</b><small>Turn ideas into roadmaps</small></span><span class="agent-status"></span></button>
-      <button class="agent-card" data-prompt="Act as a professional content writer. Create clear, engaging writing in the tone and format I request."><span class="agent-avatar avatar-write">✧</span><span class="agent-info"><b>Content Writer</b><small>Draft and refine writing</small></span><span class="agent-status"></span></button>
-      <button class="agent-card" data-prompt="Act as a practical travel planner. Help compare destinations, organise itineraries, and make clear travel checklists. Distinguish estimates from verified current details."><span class="agent-avatar avatar-travel">➤</span><span class="agent-info"><b>Travel Guide</b><small>Plan trips and itineraries</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="coding" data-agent-name="Code Engineer"><span class="agent-avatar avatar-code">⌘</span><span class="agent-info"><b>Code Engineer</b><small>Build, debug and review software</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="data" data-agent-name="Data Analyst"><span class="agent-avatar avatar-data">▥</span><span class="agent-info"><b>Data Analyst</b><small>Explore spreadsheets and trends</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="tutor" data-agent-name="Study Tutor"><span class="agent-avatar avatar-study">✎</span><span class="agent-info"><b>Study Tutor</b><small>Learn topics step by step</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="planner" data-agent-name="Project Planner"><span class="agent-avatar avatar-plan">◇</span><span class="agent-info"><b>Project Planner</b><small>Turn ideas into roadmaps</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="writer" data-agent-name="Business Writer"><span class="agent-avatar avatar-write">✧</span><span class="agent-info"><b>Business Writer</b><small>Emails, proposals and documents</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="marketing" data-agent-name="YouTube & Marketing Creator"><span class="agent-avatar avatar-marketing">▶</span><span class="agent-info"><b>YouTube & Marketing</b><small>Video scripts, hooks and SEO ideas</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="research" data-agent-name="Research Analyst"><span class="agent-avatar avatar-research">⌕</span><span class="agent-info"><b>Research Analyst</b><small>Evidence and comparisons</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="design" data-agent-name="UI & Brand Designer"><span class="agent-avatar avatar-design">✦</span><span class="agent-info"><b>UI & Brand Designer</b><small>Interfaces and design systems</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="computer" data-agent-name="Computer Assistant"><span class="agent-avatar avatar-computer">⌘</span><span class="agent-info"><b>Computer Assistant</b><small>Find and inspect local files</small></span><span class="agent-status"></span></button>
+      <button class="agent-card" data-agent="travel" data-agent-name="Travel Planner"><span class="agent-avatar avatar-travel">➤</span><span class="agent-info"><b>Travel Planner</b><small>Organise trips and itineraries</small></span><span class="agent-status"></span></button>
     </div>
     <div class="sidebar-spacer"></div>
     <div class="provider-card"><div class="provider-top"><span class="provider-led" id="providerLed"></span><b id="providerStatus">Checking provider</b><span class="provider-chip">AI</span></div><div class="provider-name">Groq Cloud</div><div class="provider-model" id="sidebarModel">Model status loading…</div></div>
@@ -62,7 +67,7 @@
 
   <main class="main">
     <header class="topbar">
-      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-expanded="false" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.2</h1></div>
+      <div class="topbar-title"><div class="topbar-brandline"><button id="toggleSidebar" class="top-icon sidebar-toggle" type="button" aria-expanded="false" aria-label="Toggle conversations" title="Toggle conversations">☰</button><span class="eyebrow" id="breadcrumb">JARVIS AI / PERSONAL WORKSPACE</span></div><h1 id="pageTitle">JARVIS AI v4.4.2</h1></div>
       <div class="topbar-actions">
         <div class="connection-pill"><i></i><span>PRIVATE SESSION</span></div>
         <div class="ai-pill" id="aiProviderBadge"><span class="provider-mini-led"></span> GROQ <span class="pill-divider"></span><small id="headerModel">Connecting…</small></div>
@@ -73,19 +78,20 @@
 
     <section class="panel active" id="chatPanel">
       <div class="welcome" id="welcome">
-        <div class="welcome-kicker"><span class="pulse-ring"></span> GROQ INTELLIGENCE ONLINE</div>
+        <div class="welcome-kicker"><span class="pulse-ring"></span> JARVIS INTELLIGENCE ONLINE</div>
         <div class="hero-orb" aria-hidden="true"><div class="orb-ring ring-one"></div><div class="orb-ring ring-two"></div><div class="orb-core"><span>J</span></div><i class="orb-glint"></i></div>
         <h2>I’m your AI assistant.<br>How can I assist you today?</h2>
-        <p>Write a question, describe an idea, or ask JARVIS to create a complete program. Your answers and code appear directly in this chat.</p>
-        <div class="agents-title-row"><span>Your AI agents</span><small>Choose a starting point</small></div>
+        <p>Ask anything, write programs, study, analyse data, or work with your paired PC. Your work stays in this conversation.</p>
+        <div class="agents-title-row"><span>Specialist agents</span><small>Choose the right workflow for your task</small></div>
         <div class="suggestions">
-          <button data-prompt="Act as my senior programming mentor. Write a complete runnable Python program that prints all even numbers from 1 to 100. Put the entire code in a named Markdown code block, then explain how to run it."><span class="suggestion-icon suggestion-code">⌘</span><span><b>Coding Help</b><small>Programs, debugging and development</small></span><i>↗</i></button>
-          <button data-prompt="Act as a study tutor. Explain a difficult CSE or AI/ML concept with a simple analogy, a worked example and a short quiz."><span class="suggestion-icon suggestion-study">✎</span><span><b>Study Tutor</b><small>Understand concepts step by step</small></span><i>↗</i></button>
-          <button data-prompt="Act as a data analyst. Show me how to explore a dataset, identify patterns and create a concise report. Provide example Python code where helpful."><span class="suggestion-icon suggestion-data">▥</span><span><b>Data Analysis</b><small>Insights, charts and Python workflows</small></span><i>↗</i></button>
-          <button data-prompt="Act as a project architect. Help me turn an app idea into a complete system design, folder structure, database schema and step-by-step development roadmap."><span class="suggestion-icon suggestion-plan">◇</span><span><b>Build a Project</b><small>Architecture and implementation plans</small></span><i>↗</i></button>
+          <button class="suggestion-video" data-agent="writer" data-agent-name="Content Writer"><span class="suggestion-icon suggestion-code">▶</span><span><b>Content Writer</b><small>Emails, posts, scripts and documents</small></span><i>↗</i></button>
+          <button class="suggestion-email" data-agent="writer" data-agent-name="Content Writer"><span class="suggestion-icon suggestion-study">✉</span><span><b>Business Writer</b><small>Professional messages and proposals</small></span><i>↗</i></button>
+          <button class="suggestion-market" data-agent="research" data-agent-name="Research Analyst"><span class="suggestion-icon suggestion-data">▤</span><span><b>Research Analyst</b><small>Evidence, comparisons and clear findings</small></span><i>↗</i></button>
+          <button class="suggestion-design" data-agent="coding" data-agent-name="Code Engineer"><span class="suggestion-icon suggestion-plan">✧</span><span><b>Code Engineer</b><small>Build apps, scripts and web projects</small></span><i>↗</i></button>
         </div>
         <div class="welcome-model-row"><span class="model-chip"><i></i> GROQ</span><span class="model-chip model-name-chip" id="welcomeModel">Model loading…</span><span class="model-chip">Private workspace</span></div>
       </div>
+      <div class="active-agent-notice" id="activeAgentNotice" hidden><span class="active-agent-pulse"></span><span class="active-agent-label">JARVIS</span><span>Specialist workflow active · model availability depends on your Groq account</span></div>
       <div class="messages" id="messages" aria-live="polite"></div>
       <div class="composer-area">
         <form id="chatForm" class="composer">
@@ -113,6 +119,7 @@
           <button class="action-card" data-action="system_info"><span>⌁</span><b>Read PC status</b><small>CPU, RAM and disk usage</small></button>
           <button class="action-card" data-action="window_list"><span>▦</span><b>List open windows</b><small>Read visible window titles</small></button>
         </div>
+        <div class="control-section file-inspector-section"><h3>Find and inspect files on your PC</h3><p class="small-note">Search filenames in Desktop, Documents, and Downloads. Optionally search inside safe text/code files. JARVIS can show metadata for ordinary files and a preview for supported text/code formats. Secret and credential files are blocked.</p><div class="control-row file-search-row"><input id="fileSearchInput" maxlength="100" placeholder="Search a filename or term…"><select id="fileSearchFolder"><option value="all">All approved folders</option><option value="desktop">Desktop</option><option value="documents">Documents</option><option value="downloads">Downloads</option></select><label class="file-content-toggle"><input id="searchFileContents" type="checkbox"><span>Search inside text files</span></label><button id="searchFilesBtn" class="primary">Search files</button></div><div id="computerFileResults" class="computer-file-results" aria-live="polite">No computer file search has been run.</div></div>
         <div class="control-section"><h3>Keyboard and text</h3><div class="control-row"><input id="typeText" maxlength="300" placeholder="Text to type into an open Notepad window"><button id="typeTextBtn" class="primary">Type text</button></div><div class="control-row"><select id="safeKey"><option value="ENTER">Enter</option><option value="TAB">Tab</option><option value="ESC">Escape</option><option value="UP">Arrow up</option><option value="DOWN">Arrow down</option><option value="LEFT">Arrow left</option><option value="RIGHT">Arrow right</option><option value="F5">F5 / Refresh</option><option value="CTRL+L">Ctrl + L</option><option value="CTRL+T">Ctrl + T</option><option value="ALT+TAB">Alt + Tab</option></select><select id="keyTargetApp"><option value="notepad">Notepad</option><option value="calculator">Calculator</option><option value="browser">Web browser</option></select><button id="pressKeyBtn" class="secondary">Press approved key</button></div><p class="small-note">Text entry is restricted to Notepad. Keyboard shortcuts use the selected application except Alt + Tab.</p></div>
         <div class="control-section"><h3>Mouse and windows</h3><div class="control-row coordinate-row"><input id="mouseX" type="number" min="0" max="10000" placeholder="X coordinate"><input id="mouseY" type="number" min="0" max="10000" placeholder="Y coordinate"><button id="moveMouseBtn" class="secondary">Move pointer</button><button id="clickMouseBtn" class="primary">One left-click</button></div><div class="control-row"><select id="windowSelect"><option value="">List windows first</option></select><button id="focusWindowBtn" class="secondary">Focus</button><button id="minimizeWindowBtn" class="secondary">Minimize</button><button id="restoreWindowBtn" class="secondary">Restore</button></div><p class="small-note">Avoid clicking payment, deletion, confirmation, or security-sensitive controls.</p></div>
         <div class="open-url-row"><input id="computerUrl" type="url" placeholder="https://example.com"><button id="openComputerUrl" class="primary">Open website on PC ↗</button></div><div id="companionResult" class="result-box" aria-live="polite">Pair a computer and start the companion to enable these controls.</div>
@@ -144,6 +151,6 @@
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
   </main>
 </div>
-<script src="/static/app.js?v=4.2.0"></script>
+<script src="/static/app.js?v=4.4.2"></script>
 </body>
 </html>

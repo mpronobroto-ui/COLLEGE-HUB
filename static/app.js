@@ -7,11 +7,15 @@ let conversations = readConversations();
 let activeConversationId = conversations[0]?.id || null;
 let toastTimer = null;
 let chatRequestInFlight = false;
+let historyExpanded = false;
+let activeAgentId = 'general';
+let agentModelMap = {};
+const AGENT_NAMES = { general: 'JARVIS', coding: 'Code Engineer', data: 'Data Analyst', tutor: 'Study Tutor', planner: 'Project Planner', writer: 'Business Writer', marketing: 'YouTube & Marketing Creator', research: 'Research Analyst', design: 'UI & Brand Designer', computer: 'Computer Assistant', travel: 'Travel Planner' };
 
 function readConversations() {
   try {
     const items = JSON.parse(localStorage.getItem('jarvis_conversations') || '[]');
-    return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string' && Array.isArray(item.messages)).slice(0, 12) : [];
+    return Array.isArray(items) ? items.filter(item => item && typeof item.id === 'string' && Array.isArray(item.messages)).map(item => ({ ...item, agentId: AGENT_NAMES[item.agentId] ? item.agentId : 'general' })).slice(0, 12) : [];
   } catch { return []; }
 }
 function persistConversations() {
@@ -20,24 +24,53 @@ function persistConversations() {
   renderHistoryList();
 }
 function activeConversation() { return conversations.find(item => item.id === activeConversationId) || null; }
-function createConversation() {
+function createConversation(agentId = 'general', title = 'New conversation') {
   setPanel('chat');
   const id = (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  const item = { id, title: 'New conversation', updatedAt: Date.now(), messages: [] };
-  conversations.unshift(item); activeConversationId = id; persistConversations(); renderConversation(); $('message').focus();
+  const item = { id, title, agentId: AGENT_NAMES[agentId] ? agentId : 'general', updatedAt: Date.now(), messages: [] };
+  conversations.unshift(item); activeConversationId = id; activeAgentId = item.agentId; persistConversations(); renderConversation(); updateAgentChrome(); $('message').focus();
 }
 function renderHistoryList() {
   const list = $('historyList'); if (!list) return;
   const query = ($('historySearch')?.value || '').trim().toLowerCase();
   const visible = conversations.filter(item => !query || item.title.toLowerCase().includes(query) || item.messages.some(message => (message.content || '').toLowerCase().includes(query)));
   list.replaceChildren(); $('historyCount').textContent = String(conversations.length);
-  if (!visible.length) { const empty = document.createElement('div'); empty.className = 'history-empty'; empty.textContent = conversations.length ? 'No matching conversations.' : 'Your conversations will appear here.'; list.append(empty); return; }
-  visible.slice(0, 14).forEach(item => {
-    const button = document.createElement('button'); button.className = `history-item${item.id === activeConversationId ? ' active' : ''}`; button.textContent = item.title || 'Untitled conversation'; button.title = item.title;
-    button.onclick = () => { activeConversationId = item.id; renderHistoryList(); renderConversation(); setPanel('chat'); };
+  if (!visible.length) { const empty = document.createElement('div'); empty.className = 'history-empty'; empty.textContent = conversations.length ? 'No matching conversations.' : 'Your conversations will appear here.'; list.append(empty); }
+  const shown = query || historyExpanded ? visible.slice(0, 12) : visible.slice(0, 4);
+  shown.forEach(item => {
+    const button = document.createElement('button'); button.className = `history-item${item.id === activeConversationId ? ' active' : ''}`; button.title = item.title || 'Untitled conversation';
+    const heading = document.createElement('span'); heading.className = 'history-title'; heading.textContent = item.title || 'Untitled conversation';
+    const last = item.messages[item.messages.length - 1]; const preview = document.createElement('small'); preview.className = 'history-preview'; preview.textContent = last ? String(last.content || '').replace(/\s+/g, ' ').slice(0, 46) : (AGENT_NAMES[item.agentId] || 'New chat');
+    const foot = document.createElement('span'); foot.className = 'history-foot'; const agent = document.createElement('i'); agent.textContent = AGENT_NAMES[item.agentId] || 'JARVIS'; const time = document.createElement('time'); time.textContent = item.updatedAt ? new Date(item.updatedAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : ''; foot.append(agent, time);
+    button.append(heading, preview, foot);
+    button.onclick = () => { activeConversationId = item.id; activeAgentId = item.agentId || 'general'; renderHistoryList(); renderConversation(); updateAgentChrome(); setPanel('chat'); setSidebarOpen(false); };
     list.append(button);
   });
+  list.classList.toggle('expanded', Boolean(query) || historyExpanded);
+  const more = $('historyMore');
+  if (more) {
+    more.hidden = Boolean(query) || visible.length <= 4;
+    more.textContent = historyExpanded ? 'Show recent chats' : `View all ${visible.length} chats`;
+    more.setAttribute('aria-expanded', String(historyExpanded));
+  }
 }
+function updateAgentChrome() {
+  const name = AGENT_NAMES[activeAgentId] || 'JARVIS';
+  const title = $('pageTitle'); if (title) title.textContent = activeAgentId === 'general' ? 'JARVIS AI' : `JARVIS AI · ${name}`;
+  const notice = $('activeAgentNotice'); if (notice && !notice.hidden) { const model = agentModelMap[activeAgentId]?.model || $('headerModel')?.textContent || 'Groq model'; notice.textContent = `${name} · ${model} · specialist instructions active`; }
+  document.querySelectorAll('[data-agent]').forEach(button => button.classList.toggle('agent-selected', button.dataset.agent === activeAgentId));
+}
+function selectAgent(agentId) {
+  const safeId = AGENT_NAMES[agentId] ? agentId : 'general';
+  const current = activeConversation();
+  if (current?.messages?.length) createConversation(safeId, AGENT_NAMES[safeId]);
+  else if (current) { current.agentId = safeId; current.title = AGENT_NAMES[safeId]; current.updatedAt = Date.now(); activeAgentId = safeId; persistConversations(); renderConversation(); }
+  else createConversation(safeId, AGENT_NAMES[safeId]);
+  activeAgentId = safeId; renderHistoryList(); setPanel('chat'); updateAgentChrome(); setSidebarOpen(false);
+  const agentNote = $('activeAgentNotice'); if (agentNote) { agentNote.hidden = false; } updateAgentChrome();
+  showToast(`${AGENT_NAMES[safeId]} selected.`);
+}
+
 function showToast(message) {
   const toast = $('toast'); if (!toast) return;
   toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
@@ -49,13 +82,21 @@ async function rawApi(path, options = {}) {
   return data;
 }
 async function api(path, options = {}) {
-  const headers = new Headers(options.headers || {});
+  const { timeoutMs = (path === '/api/chat' ? 42000 : 18000), ...fetchOptions } = options;
+  const headers = new Headers(fetchOptions.headers || {});
   if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
-  const response = await fetch(path, { ...options, headers });
-  const data = await response.json().catch(() => ({}));
-  if (response.status === 401) { signOut(); throw new Error('Your session expired. Please sign in again.'); }
-  if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`);
-  return data;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(path, { ...fetchOptions, headers, signal: controller.signal });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) { signOut(); throw new Error('Your session expired. Please sign in again.'); }
+    if (!response.ok) throw new Error(data.detail || `Request failed (${response.status})`);
+    return data;
+  } catch (error) {
+    if (error.name === 'AbortError') throw new Error(path === '/api/chat' ? 'JARVIS timed out while waiting for Groq. Your message is saved; wait for the Groq reset window and try again.' : 'The server request timed out. Check your connection and try again.');
+    throw error;
+  } finally { clearTimeout(timeout); }
 }
 function showApp() {
   $('loginScreen').hidden = true; $('appShell').hidden = false; $('connection').textContent = 'Private session';
@@ -198,7 +239,7 @@ function addAiMeta(box, ai) {
   if (!ai) return;
   const old = box.querySelector('.ai-meta'); if (old) old.remove();
   const meta = document.createElement('div'); meta.className = 'ai-meta';
-  const bits = [ai.provider || 'Groq']; if (ai.model) bits.push(ai.model); if (Number.isFinite(ai.latency_ms)) bits.push(`${ai.latency_ms.toLocaleString()} ms`);
+  const bits = [ai.provider || 'Groq']; if (ai.model) bits.push(ai.model); if (ai.agent && AGENT_NAMES[ai.agent] && ai.agent !== 'general') bits.push(AGENT_NAMES[ai.agent]); if (Number.isFinite(ai.latency_ms)) bits.push(`${ai.latency_ms.toLocaleString()} ms`);
   meta.textContent = bits.join(' · '); box.append(meta);
 }
 function renderStoredMessage(message) {
@@ -210,10 +251,11 @@ function renderStoredMessage(message) {
   return box;
 }
 function renderConversation() {
-  const current = activeConversation(); $('messages').replaceChildren();
+  const current = activeConversation(); if (current) activeAgentId = current.agentId || 'general'; $('messages').replaceChildren();
   const hasMessages = Boolean(current?.messages?.length); $('welcome').hidden = hasMessages;
   if (current) current.messages.forEach(renderStoredMessage);
-  $('messages').scrollTop = $('messages').scrollHeight;
+  if ($('activeAgentNotice')) { $('activeAgentNotice').hidden = activeAgentId === 'general' || hasMessages; $('activeAgentNotice').textContent = `${AGENT_NAMES[activeAgentId] || 'JARVIS'} is active`; }
+  updateAgentChrome(); $('messages').scrollTop = $('messages').scrollHeight;
 }
 function saveMessage(message) {
   const current = activeConversation(); if (!current) return;
@@ -270,6 +312,7 @@ async function sendMessage(text) {
   if (!text.trim()) return;
   if (chatRequestInFlight) { showToast('JARVIS is already answering. Please wait for the current reply.'); return; }
   chatRequestInFlight = true;
+  $('appShell').classList.add('is-thinking');
   setSidebarOpen(false);
   if (!activeConversation()) createConversation();
   const current = activeConversation(); const priorHistory = current.messages.slice(-8).map(item => ({ role: item.role, content: item.content })).filter(item => item.content);
@@ -280,7 +323,7 @@ async function sendMessage(text) {
   const indicator = document.createElement('span'); indicator.className = 'typing-dots'; indicator.innerHTML = '<i></i><i></i><i></i>'; waiting.querySelector('.message-body').replaceChildren(indicator);
   $('sendButton')?.setAttribute('disabled', 'disabled');
   try {
-    const result = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, history: priorHistory, client_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null }) });
+    const result = await api('/api/chat', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, history: priorHistory, client_timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || null, agent_id: activeConversation()?.agentId || activeAgentId || 'general' }) });
     const content = result.message || 'Done.'; setMessageText(waiting, content);
     if (result.type === 'action_suggestion') showActionSuggestion(waiting, result);
     if (result.type === 'task_plan') renderTaskPlan(waiting, result);
@@ -292,20 +335,19 @@ async function sendMessage(text) {
     if (result.ai?.model) { $('headerModel').textContent = result.ai.model; $('sidebarModel').textContent = result.ai.model; $('welcomeModel').textContent = result.ai.model; }
   } catch (error) {
     setMessageText(waiting, error.message); saveMessage({ role: 'assistant', content: error.message, createdAt: Date.now() });
-  } finally { chatRequestInFlight = false; $('sendButton')?.removeAttribute('disabled'); $('message').focus(); }
+  } finally { chatRequestInFlight = false; $('appShell').classList.remove('is-thinking'); $('sendButton')?.removeAttribute('disabled'); $('message').focus(); }
 }
 $('chatForm').addEventListener('submit', event => { event.preventDefault(); sendMessage($('message').value.trim()); });
 document.addEventListener('click', event => {
+  const agentButton = event.target.closest('[data-agent]');
+  if (agentButton) { event.preventDefault(); selectAgent(agentButton.dataset.agent || 'general'); return; }
   const promptButton = event.target.closest('[data-prompt]');
-  if (promptButton) {
-    event.preventDefault();
-    const prompt = promptButton.dataset.prompt || '';
-    if (prompt) sendMessage(prompt);
-  }
+  if (promptButton) { event.preventDefault(); const prompt = promptButton.dataset.prompt || ''; if (prompt) sendMessage(prompt); }
 });
 $('newChat').onclick = createConversation;
 $('clearChatBtn').onclick = () => { const current = activeConversation(); if (!current?.messages.length) return; if (!confirm('Clear the messages in this conversation? This only removes the local browser copy.')) return; current.messages = []; current.title = 'New conversation'; current.updatedAt = Date.now(); persistConversations(); renderConversation(); };
-$('historySearch').addEventListener('input', renderHistoryList);
+$('historySearch').addEventListener('input', () => { historyExpanded = Boolean($('historySearch').value.trim()); renderHistoryList(); });
+$('historyMore').onclick = () => { historyExpanded = !historyExpanded; renderHistoryList(); };
 $('exportChat').onclick = () => {
   const current = activeConversation(); if (!current?.messages.length) { showToast('There are no messages to export.'); return; }
   const markdown = `# ${current.title}\n\n${current.messages.map(item => `**${item.role === 'user' ? 'You' : 'JARVIS'}**\n\n${item.content}`).join('\n\n---\n\n')}\n`;
@@ -319,8 +361,12 @@ $('message').addEventListener('keydown', event => { if (event.key === 'Enter' &&
 $('voiceBtn').onclick = () => {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!Recognition) { showToast('Voice input is not supported here. Try Chrome or Edge.'); return; }
-  const rec = new Recognition(); rec.lang = 'en-IN'; rec.interimResults = true; rec.onresult = event => { $('message').value = Array.from(event.results).map(item => item[0].transcript).join(''); autoResizeMessage(); };
-  rec.onerror = event => showToast(`Voice input: ${event.error}`); rec.start(); showToast('Listening… speak now.');
+  const rec = new Recognition(); rec.lang = 'en-IN'; rec.interimResults = true; rec.continuous = false;
+  const shell = $('appShell'); shell.classList.add('is-listening');
+  rec.onresult = event => { $('message').value = Array.from(event.results).map(item => item[0].transcript).join(''); autoResizeMessage(); };
+  rec.onerror = event => showToast(`Voice input: ${event.error}`);
+  rec.onend = () => shell.classList.remove('is-listening');
+  try { rec.start(); showToast('Listening… speak now.'); } catch (error) { shell.classList.remove('is-listening'); showToast('Voice input could not start. Check microphone permission.'); }
 };
 document.addEventListener('keydown', event => {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); $('message').focus(); }
@@ -332,8 +378,8 @@ $('themeToggle').onclick = () => { const next = document.documentElement.dataset
 function setPanel(name) {
   document.querySelectorAll('.nav').forEach(button => button.classList.toggle('active', button.dataset.panel === name));
   document.querySelectorAll('.panel').forEach(panel => panel.classList.toggle('active', panel.id === `${name}Panel`));
-  const titles = { chat: 'JARVIS AI v4.1', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
-  $('pageTitle').textContent = titles[name] || 'JARVIS'; $('breadcrumb').textContent = name === 'chat' ? 'JARVIS AI / PERSONAL WORKSPACE' : `WORKSPACE / ${String(name).toUpperCase()}`; if (window.innerWidth <= 760) setSidebarOpen(false);
+  const titles = { chat: 'JARVIS AI v4.4.2', companion: 'Your computer', analysis: 'Data studio', files: 'My workspace', system: 'Cloud monitor', activity: 'Activity & security' };
+  $('pageTitle').textContent = titles[name] || 'JARVIS'; if (name === 'chat') updateAgentChrome(); $('breadcrumb').textContent = name === 'chat' ? 'JARVIS AI / PERSONAL WORKSPACE' : `WORKSPACE / ${String(name).toUpperCase()}`; if (window.innerWidth <= 760) setSidebarOpen(false);
   if (name === 'files') loadFiles(); if (name === 'system') loadSystem(); if (name === 'companion') refreshDevices(); if (name === 'activity') loadAudit();
 }
 document.querySelectorAll('.nav').forEach(button => button.onclick = () => setPanel(button.dataset.panel));
@@ -343,7 +389,7 @@ async function loadHealth() {
     const data = await rawApi('/api/health');
     const configured = Boolean(data.ai_configured); $('providerLed').style.background = configured ? 'var(--green)' : 'var(--red)';
     $('providerStatus').textContent = configured ? 'Groq configured' : 'Groq not configured';
-    const model = data.groq_model || 'Add GROQ_API_KEY'; $('sidebarModel').textContent = model; $('headerModel').textContent = model; $('welcomeModel').textContent = model;
+    const model = data.groq_model || 'Add GROQ_API_KEY'; agentModelMap = data.ai_agents || {}; $('sidebarModel').textContent = model; $('headerModel').textContent = model; $('welcomeModel').textContent = model; updateAgentChrome();
     $('providerStatus').title = (data.ai_models || []).join(' · ');
     if (!data.auth_configured) $('loginError').textContent = 'Owner setup required: set JARVIS_ADMIN_PASSWORD and JARVIS_SECRET_KEY in Render Environment.';
   } catch { $('providerStatus').textContent = 'Provider status unavailable'; $('providerLed').style.background = 'var(--amber)'; }
@@ -386,9 +432,33 @@ async function requestCompanionAction(action, params = {}) {
   const result = await api('/api/companion/command', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: selectedDeviceId, action, params }) });
   $('companionResult').textContent = `${result.ok ? 'Completed: ' : 'Not completed: '}${result.message}`;
   if (result.data && Array.isArray(result.data.windows)) { availableWindows = result.data.windows; $('windowSelect').replaceChildren(); const empty = document.createElement('option'); empty.value = ''; empty.textContent = availableWindows.length ? 'Choose a visible window' : 'No titled windows found'; $('windowSelect').append(empty); availableWindows.forEach(title => { const option = document.createElement('option'); option.value = title; option.textContent = title; $('windowSelect').append(option); }); }
-  if (result.data && Object.keys(result.data).length) $('companionResult').textContent += `\n${JSON.stringify(result.data, null, 2)}`;
+  if (action === 'file_search') renderComputerFileResults(result.data || {});
+  if (action === 'file_info') renderComputerFileInfo(result.data || {});
+  if (result.data && Object.keys(result.data).length && !['file_search', 'file_info'].includes(action)) $('companionResult').textContent += `\n${JSON.stringify(result.data, null, 2)}`;
   return result;
 }
+function renderComputerFileResults(data) {
+  const host = $('computerFileResults'); if (!host) return; host.replaceChildren();
+  const summary = document.createElement('div'); summary.className = 'file-search-summary'; summary.textContent = `${data.count || 0} matching file(s) found${data.truncated ? ' · results limited for speed' : ''}.`; host.append(summary);
+  if (!Array.isArray(data.files) || !data.files.length) { const empty = document.createElement('p'); empty.className = 'small-note'; empty.textContent = 'No matching files were found in the approved folders.'; host.append(empty); return; }
+  data.files.forEach(file => {
+    const row = document.createElement('div'); row.className = 'computer-file-row'; const info = document.createElement('div'); info.className = 'computer-file-info';
+    const name = document.createElement('b'); name.textContent = file.name; const meta = document.createElement('small'); meta.textContent = `${file.folder} · ${file.match_type === 'contents' ? 'content match' : 'filename match'} · ${file.extension} · ${Number(file.size_bytes || 0).toLocaleString()} bytes`; info.append(name, meta); if (file.snippet) { const snippet = document.createElement('small'); snippet.className = 'file-match-snippet'; snippet.textContent = file.snippet; info.append(snippet); }
+    const inspect = document.createElement('button'); inspect.type = 'button'; inspect.className = 'secondary'; inspect.textContent = 'Inspect'; inspect.onclick = async () => { inspect.disabled = true; inspect.textContent = 'Waiting…'; try { await requestCompanionAction('file_info', { path: file.path }); } catch (error) { $('companionResult').textContent = error.message; } finally { inspect.disabled = false; inspect.textContent = 'Inspect'; } };
+    row.append(info, inspect); host.append(row);
+  });
+}
+function renderComputerFileInfo(data) {
+  const host = $('computerFileResults'); if (!host) return; host.replaceChildren();
+  const card = document.createElement('div'); card.className = 'computer-file-detail'; const title = document.createElement('b'); title.textContent = data.name || 'File information';
+  const meta = document.createElement('small'); meta.textContent = `${data.extension || ''} · ${Number(data.size_bytes || 0).toLocaleString()} bytes · Modified ${data.modified || 'unknown'}`;
+  const path = document.createElement('code'); path.textContent = data.path || ''; card.append(title, meta, path);
+  if (data.preview) { const pre = document.createElement('pre'); pre.textContent = data.preview; card.append(pre); }
+  if (data.content_preview_available && data.preview) { const ask = document.createElement('button'); ask.type = 'button'; ask.className = 'primary'; ask.textContent = 'Ask JARVIS to summarise this file'; ask.onclick = () => { setPanel('chat'); const excerpt = String(data.preview).slice(0, 7000); sendMessage(`Please summarise and explain this local file. File: ${data.name}\n\nFile preview (provided by me):\n\n${excerpt}`); }; card.append(ask); }
+  host.append(card);
+}
+$('searchFilesBtn').onclick = async () => { const query = $('fileSearchInput').value.trim(); if (!query) { showToast('Enter a filename or search term first.'); return; } const button = $('searchFilesBtn'); button.disabled = true; button.textContent = 'Searching…'; $('computerFileResults').textContent = 'Waiting for approval on your laptop…'; try { await requestCompanionAction('file_search', { query, folder: $('fileSearchFolder').value, search_contents: $('searchFileContents').checked }); } catch (error) { $('computerFileResults').textContent = error.message; } finally { button.disabled = false; button.textContent = 'Search files'; } };
+$('fileSearchInput').addEventListener('keydown', event => { if (event.key === 'Enter') $('searchFilesBtn').click(); });
 document.querySelectorAll('.action-card').forEach(button => button.onclick = async () => { const action = button.dataset.action; const params = button.dataset.app ? { app: button.dataset.app } : {}; try { await requestCompanionAction(action, params); } catch (error) { $('companionResult').textContent = error.message; } });
 $('openComputerUrl').onclick = async () => { try { const url = $('computerUrl').value.trim(); if (!url) throw new Error('Enter a website address first.'); await requestCompanionAction('open_url', { url }); } catch (error) { $('companionResult').textContent = error.message; } };
 $('typeTextBtn').onclick = async () => { try { const text = $('typeText').value; if (!text) throw new Error('Enter text to type first.'); await requestCompanionAction('type_text', { text, target_app: 'notepad' }); } catch (error) { $('companionResult').textContent = error.message; } };

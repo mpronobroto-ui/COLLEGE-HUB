@@ -8,20 +8,21 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 - Groq Chat Completions API is the only language-model provider. There are no other AI SDKs, provider keys, or provider fallbacks in this project.
 - Default model: `qwen/qwen3.8-27b` served through Groq. No OpenAI-developed model IDs or Gemini integration are used.
 - Optional fallback IDs can be configured only after verifying that they are non-OpenAI models enabled for your Groq account.
+- Optional `GROQ_AGENT_MODEL_CODING`, `GROQ_AGENT_MODEL_DATA`, `GROQ_AGENT_MODEL_TUTOR`, `GROQ_AGENT_MODEL_PLANNER`, `GROQ_AGENT_MODEL_WRITER`, `GROQ_AGENT_MODEL_RESEARCH`, `GROQ_AGENT_MODEL_COMPUTER`, `GROQ_AGENT_MODEL_TRAVEL`, `GROQ_AGENT_MODEL_MARKETING`, and `GROQ_AGENT_MODEL_DESIGN` settings allow per-agent model selection. Leave them blank to use the main configured model; only enter model IDs enabled for your own Groq account.
 - Bounded recent-chat context to reduce token bursts, one in-flight Groq request at a time, short retry/backoff for transient provider failures, and `Retry-After`/rate-limit reset handling. Daily quotas are reported clearly and are never retried repeatedly.
-- Conversation context is limited to the latest 8 messages and 12,000 characters across the prompt to reduce token-per-minute spikes. The browser stores local conversation history in its own local storage.
+- Conversation context sent to Groq is limited to the latest 4 messages, 1,100 characters per message, and 4,200 characters total to reduce token-per-minute spikes. The browser stores local conversation history in its own local storage.
 - JSON task planning is validated server-side before any desktop plan reaches the companion.
 - Authenticated **Test Groq connection** diagnostic in Cloud monitor.
 - Current time queries use the server clock and requested city/device timezone; JARVIS does not ask the model to guess dates.
 - Current weather queries use the OpenWeather API, include the observation timestamp, and cache a city result for at most 60 seconds. Default city: Kolkata, India.
 
 ### Upgraded assistant interface
-- JARVIS 4.1 three-column layout inspired by the supplied visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
+- JARVIS 4.4.2 signature workspace inspired by the supplied Nexio-style visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
 - Agent shortcuts start a real chat prompt; Tools menu links to existing Data Studio, My Files, My Computer, and Cloud Monitor panels. The sidebar can collapse on mobile.
 - All assistant deliverables are written directly in the conversation. Code appears in visible fenced blocks with Copy code, Download, and Save to My Files actions; normal writing and explanations remain in the same chat thread.
 - Code-writing mode: JARVIS provides complete runnable programs in named Markdown code blocks, also recognizing short follow-ups such as “do it” after a coding request.
 - Each generated code block includes Copy code, Download, and an explicit Save to My Files action. Code is never silently executed or saved.
-- Premium responsive dashboard with dark/light themes and compact mobile layout.
+- Premium responsive three-panel dashboard with a floating desktop frame, blue glass workspace, animated holographic JARVIS orb, colorful specialist agent cards, dark/light themes, and a mobile top rail with slide-over conversation drawer.
 - Local conversation history with search, new conversation, clear conversation, and Markdown export.
 - Copy response, browser text-to-speech, and speech-to-text input where supported.
 - Keyboard shortcuts: `Ctrl/Cmd + K` focuses the composer; `Enter` sends; `Shift + Enter` adds a line.
@@ -48,6 +49,25 @@ JARVIS is a private browser-based AI workspace powered **exclusively by GroqClou
 - Companion heartbeat and exponential reconnect backoff with jitter.
 - Cloud monitor reports server CPU, RAM, disk, host, and operating system.
 - Activity & security shows sign-ins, pairing/revocation, companion state, file creation, and analysis events.
+
+
+## 4.3.0 — Signature workspace refresh
+
+- Reworked the desktop UI to more closely match the supplied reference: pale ambient outer canvas, rounded floating app frame, narrow split-pane icon rail, conversation dock, and a luminous blue chat workspace.
+- Refreshed the welcome experience with an animated glass-like JARVIS orb and four specialist quick-start cards. Existing six sidebar agents and their prompt actions remain intact.
+- Refined the responsive mobile rail and conversation drawer; explicitly keeps navigation glyphs visible at phone widths and avoids horizontal overflow.
+- Added cache-busting for the new CSS and JavaScript build.
+
+
+## 4.4.2 — Groq request reliability and interface refinement
+
+- Normal chat and code requests use plain-text completions. JSON Schema mode is reserved for explicit local-computer actions, where structured validation is needed.
+- If Groq rejects an action-plan schema, JARVIS safely retries once in plain text; it never executes actions from that unconstrained recovery response.
+- A shared cooldown reads Groq's rate-limit reset headers and pauses subsequent requests while the token/request window is blocked.
+- Context and output token budgets are bounded more tightly to reduce token-per-minute pressure. The app cannot bypass the account's Groq quota.
+- The Recent Chats section no longer has its own tiny scrollbar; the sidebar itself scrolls when the user expands history.
+- Specialist agents use distinct role instructions. They all default to the configured Qwen model unless optional per-agent Groq model overrides are set and the account has access to those models.
+- The existing animated ambient background is retained.
 
 ## Render telemetry compatibility fix (v4.2.1)
 
@@ -86,7 +106,7 @@ Never commit `.env`, API keys, companion config files, or device tokens to GitHu
 3. If an older version is already deployed, replace all repository files with this build and commit the changes.
 4. In Render, confirm the service uses `render.yaml` or update the existing environment variables manually.
 5. Save environment changes and deploy the latest commit.
-6. Open `/api/health`. A configured deployment should show `ai_provider: "Groq"`, a non-empty `ai_models` list, and `auth_configured: true`.
+6. Open `/api/health`. A configured deployment should show `version: "4.4.2"`, `ai_provider: "Groq"`, a non-empty `ai_models` list, and `auth_configured: true`. `groq_cooldown_seconds` reports the remaining local cooldown after a rate-limit response.
 7. Sign in and open **Cloud monitor → Test Groq connection** to check the actual API key/model request.
 
 The Render Blueprint uses the free plan by default. A free service can spin down after inactivity, causing a cold-start delay before the first request. Model timeouts do not remove that hosting delay. An always-on plan is needed to avoid free-instance spin-down.
@@ -115,7 +135,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>. For local pairing, the companion accepts HTTP only for `localhost` / `127.0.0.1`. Public use must use HTTPS/WSS.
 
-Run automated tests (29 tests in this build):
+Run automated tests (40 tests in this build):
 
 ```powershell
 py -m unittest discover -s tests -v

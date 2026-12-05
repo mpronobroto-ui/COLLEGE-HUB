@@ -1,3 +1,21 @@
+## 4.4.2 — Groq request reliability and workspace refinement
+
+- Normal chat, tutoring, writing, research, and code generation now use plain-text completions instead of forcing every response through JSON validation.
+- Strict JSON Schema is requested only for explicit local-computer action plans; JSON-format errors are isolated and safely fall back to a plain-language explanation with no action execution.
+- Added a shared Groq cooldown after token/request rate limits, honoring the provider reset headers and preventing repeat calls while the window is blocked.
+- Reduced prompt history and default output budgets to lower token-per-minute pressure.
+- Added clearer Groq quota and structured-output error messaging.
+- Expanded explicit computer-command detection for file search and file inspection without turning instructional questions into actions.
+- Changed the Recent Chats list to grow naturally; the full sidebar scrolls instead of showing a tiny nested scrollbar.
+- Kept the animated ambient aurora background and added specialist model overrides for accounts with access to additional Groq-hosted models.
+
+## 4.3.0 — Signature workspace refresh
+
+- Desktop interface restyled to match the supplied reference: floating rounded shell, pale ambient background, split icon rail, conversation sidebar, and deep blue luminous main canvas.
+- New animated glass orb and four specialist welcome cards: YouTube Content Writer, Cold Email Template, Strategic Market Analyst, and Graphic Designer.
+- Mobile rail icons explicitly remain visible; the conversation panel opens as a slide-over drawer over a full-width chat.
+- Static asset cache versions bumped to 4.3.0.
+
 ## 4.2.1 — Render ASGI health-check fix
 
 - Disabled FastAPI native OpenTelemetry logs, metrics, tracing, and auto-configuration.
