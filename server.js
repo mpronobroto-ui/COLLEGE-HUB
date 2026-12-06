@@ -8,9 +8,10 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { URL } = require('node:url');
 const {
-  DATA_DIR, FILES_DIR, DEPARTMENTS, loadDatabase, saveDatabase,
+  DATA_DIR, FILES_DIR, DEPARTMENTS, loadDatabaseAsync, saveDatabaseAsync,
   findDepartment, emptyDepartmentData
 } = require('./lib/database');
+const { isRemoteStorageEnabled, uploadStoredObject, downloadStoredObject, deleteStoredObject } = require('./lib/storage');
 const { hashPassword, verifyPassword, publicUser, canAccessDepartment } = require('./lib/security');
 const {
   NOT_VERIFIED, indexDocument, rankChunks, detectLanguage, detectUrgency,
@@ -84,7 +85,7 @@ function readJson(req, limit = MAX_JSON_BYTES) {
   });
 }
 
-function getSessionUser(req) {
+async function getSessionUser(req) {
   const cookies = parseCookies(req.headers.cookie || '');
   const token = cookies.ch_session;
   if (!token) return null;
@@ -94,12 +95,12 @@ function getSessionUser(req) {
     return null;
   }
   session.expiresAt = Date.now() + SESSION_TTL_MS;
-  const db = loadDatabase();
+  const db = await loadDatabaseAsync();
   return db.users.find(user => user.id === session.userId) || null;
 }
 
-function authRequired(req, res) {
-  const user = getSessionUser(req);
+async function authRequired(req, res) {
+  const user = await getSessionUser(req);
   if (!user) {
     sendJson(res, 401, { error: 'Please sign in to continue.' });
     return null;
@@ -260,24 +261,43 @@ async function saveKnowledgeDocument(user, body, existingId = null) {
 
   const indexed = await indexDocument(buffer, name, type);
   const id = existingId || crypto.randomUUID();
-  fs.mkdirSync(KNOWLEDGE_DIR, { recursive: true });
-  const filePath = path.join(KNOWLEDGE_DIR, id + extension);
-  const tempPath = filePath + '.tmp';
-  fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
-  fs.renameSync(tempPath, filePath);
-  const db = loadDatabase();
+  const db = await loadDatabaseAsync();
   const old = existingId ? db.knowledgeDocuments.find(doc => doc.id === existingId && doc.department === user.department) : null;
   if (existingId && !old) throw Object.assign(new Error('Document not found in this department.'), { status: 404 });
-  if (old && old.extension !== extension) { try { fs.unlinkSync(path.join(KNOWLEDGE_DIR, old.id + old.extension)); } catch {} }
+
+  let storagePath = null;
+  if (isRemoteStorageEnabled()) {
+    storagePath = `${user.department}/campus-sahayak/${id}${extension}`;
+    await uploadStoredObject(storagePath, buffer, type);
+  } else {
+    fs.mkdirSync(KNOWLEDGE_DIR, { recursive: true });
+    const filePath = path.join(KNOWLEDGE_DIR, id + extension);
+    const tempPath = filePath + '.tmp';
+    fs.writeFileSync(tempPath, buffer, { mode: 0o600 });
+    fs.renameSync(tempPath, filePath);
+  }
+
   const doc = {
     id, department: user.department, name, type, extension, size: buffer.length,
     uploadedAt: new Date().toISOString(), uploadedBy: user.name,
     pageMode: indexed.pageMode, embeddingStatus: indexed.embeddingStatus,
+    ...(storagePath ? { storagePath } : {}),
     chunks: indexed.chunks
   };
   if (old) db.knowledgeDocuments = db.knowledgeDocuments.map(entry => entry.id === id ? doc : entry);
   else db.knowledgeDocuments.push(doc);
-  saveDatabase(db);
+  try {
+    await saveDatabaseAsync(db);
+  } catch (error) {
+    if (storagePath) await deleteStoredObject(storagePath).catch(() => {});
+    throw error;
+  }
+  if (old) {
+    if (old.storagePath && old.storagePath !== storagePath) await deleteStoredObject(old.storagePath).catch(() => {});
+    else if (!old.storagePath && old.extension !== extension) {
+      try { fs.unlinkSync(path.join(KNOWLEDGE_DIR, old.id + old.extension)); } catch {}
+    }
+  }
   return publicKnowledgeDocument(doc);
 }
 
@@ -322,7 +342,7 @@ async function handleApi(req, res, url) {
     const password = String(body.password || '');
     const portal = String(body.portal || 'student');
     const department = String(body.department || '').trim().toUpperCase();
-    const db = loadDatabase();
+    const db = await loadDatabaseAsync();
     const user = db.users.find(entry => entry.email === email);
     const validRole = user && (portal === 'student' ? user.role === 'student' && user.department === department : portal === 'department' && user.role === 'department' && user.department === department);
     if (!validRole || !verifyPassword(password, user.passwordHash)) {
@@ -340,15 +360,15 @@ async function handleApi(req, res, url) {
   }
 
   if (route === '/api/auth/me' && req.method === 'GET') {
-    const user = getSessionUser(req);
+    const user = await getSessionUser(req);
     if (!user) return sendJson(res, 200, { user: null });
     return sendJson(res, 200, { user: publicUser(user) });
   }
 
   if (route === '/api/data' && req.method === 'GET') {
-    const user = authRequired(req, res);
+    const user = await authRequired(req, res);
     if (!user) return;
-    const db = loadDatabase();
+    const db = await loadDatabaseAsync();
     const data = db.departments[user.department] || emptyDepartmentData(user.department);
     data.profile = {
       ...data.profile,
@@ -361,19 +381,19 @@ async function handleApi(req, res, url) {
   }
 
   if (route === '/api/data' && req.method === 'PUT') {
-    const user = authRequired(req, res);
+    const user = await authRequired(req, res);
     if (!user) return;
     if (user.role !== 'department') return sendJson(res, 403, { error: 'Student accounts have read-only access. Department staff manage published content.' });
     const body = await readJson(req);
-    const db = loadDatabase();
+    const db = await loadDatabaseAsync();
     const current = db.departments[user.department] || emptyDepartmentData(user.department);
     db.departments[user.department] = sanitizeDepartmentData(body.data, current, user);
-    saveDatabase(db);
+    await saveDatabaseAsync(db);
     return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
   }
 
   if (route === '/api/files' && req.method === 'POST') {
-    const user = authRequired(req, res);
+    const user = await authRequired(req, res);
     if (!user) return;
     if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can publish shared files.' });
     const body = await readJson(req, 15 * 1024 * 1024);
@@ -386,31 +406,55 @@ async function handleApi(req, res, url) {
     if (!bytes.length || bytes.length > MAX_UPLOAD_BYTES) return sendJson(res, 413, { error: 'File must be smaller than 10 MB.' });
     const id = crypto.randomUUID();
     const extension = path.extname(name).slice(0, 12);
-    fs.writeFileSync(path.join(FILES_DIR, id + extension), bytes, { flag: 'wx', mode: 0o600 });
-    const db = loadDatabase();
-    db.files.push({ id, department: user.department, name, type, size: bytes.length, extension });
-    saveDatabase(db);
+    const db = await loadDatabaseAsync();
+    let storagePath = null;
+    if (isRemoteStorageEnabled()) {
+      storagePath = `${user.department}/notes/${id}${extension}`;
+      await uploadStoredObject(storagePath, bytes, type);
+    } else {
+      fs.writeFileSync(path.join(FILES_DIR, id + extension), bytes, { flag: 'wx', mode: 0o600 });
+    }
+    db.files.push({ id, department: user.department, name, type, size: bytes.length, extension, ...(storagePath ? { storagePath } : {}) });
+    try {
+      await saveDatabaseAsync(db);
+    } catch (error) {
+      if (storagePath) await deleteStoredObject(storagePath).catch(() => {});
+      else { try { fs.unlinkSync(path.join(FILES_DIR, id + extension)); } catch {} }
+      throw error;
+    }
     return sendJson(res, 201, { id, name });
   }
 
   const fileMatch = route.match(/^\/api\/files\/([0-9a-f-]{36})$/i);
   if (fileMatch) {
-    const user = authRequired(req, res);
+    const user = await authRequired(req, res);
     if (!user) return;
-    const db = loadDatabase();
+    const db = await loadDatabaseAsync();
     const file = db.files.find(entry => entry.id === fileMatch[1] && canAccessDepartment(user, entry.department));
     if (!file) return sendJson(res, 404, { error: 'File not found.' });
     const filePath = path.join(FILES_DIR, file.id + file.extension);
     if (req.method === 'DELETE') {
       if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can remove shared files.' });
-      try { fs.unlinkSync(filePath); } catch {}
       db.files = db.files.filter(entry => entry.id !== file.id);
-      saveDatabase(db);
+      await saveDatabaseAsync(db);
+      if (file.storagePath) await deleteStoredObject(file.storagePath);
+      else { try { fs.unlinkSync(filePath); } catch {} }
       return sendJson(res, 200, { ok: true });
     }
     if (req.method === 'GET') {
-      if (!fs.existsSync(filePath)) return sendJson(res, 404, { error: 'File is missing from server storage.' });
       const safeName = file.name.replace(/[\r\n"\\]/g, '_');
+      if (file.storagePath) {
+        const bytes = await downloadStoredObject(file.storagePath);
+        res.writeHead(200, {
+          'Content-Type': file.type,
+          'Content-Length': bytes.length,
+          'Content-Disposition': `attachment; filename="${safeName}"`,
+          'Cache-Control': 'private, no-store',
+          'X-Content-Type-Options': 'nosniff'
+        });
+        return res.end(bytes);
+      }
+      if (!fs.existsSync(filePath)) return sendJson(res, 404, { error: 'File is missing from server storage.' });
       res.writeHead(200, {
         'Content-Type': file.type,
         'Content-Length': file.size,
@@ -424,12 +468,12 @@ async function handleApi(req, res, url) {
 
 
   if (route.startsWith('/api/campus-sahayak/')) {
-    const user = authRequired(req, res);
+    const user = await authRequired(req, res);
     if (!user) return;
     const department = user.department;
 
     if (route === '/api/campus-sahayak/documents' && req.method === 'GET') {
-      const db = loadDatabase();
+      const db = await loadDatabaseAsync();
       const documents = db.knowledgeDocuments.filter(doc => doc.department === department).map(publicKnowledgeDocument).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
       return sendJson(res, 200, { documents, aiConfigured: Boolean(process.env.AI_API_KEY && process.env.AI_CHAT_MODEL), embeddingsConfigured: Boolean(process.env.AI_API_KEY && process.env.AI_EMBEDDING_MODEL) });
     }
@@ -454,18 +498,19 @@ async function handleApi(req, res, url) {
       if (req.method === 'DELETE') {
         if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can delete official knowledge documents.' });
         if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-        const db = loadDatabase();
+        const db = await loadDatabaseAsync();
         const doc = db.knowledgeDocuments.find(entry => entry.id === knowledgeMatch[1] && entry.department === department);
         if (!doc) return sendJson(res, 404, { error: 'Document not found.' });
-        try { fs.unlinkSync(path.join(KNOWLEDGE_DIR, doc.id + doc.extension)); } catch {}
         db.knowledgeDocuments = db.knowledgeDocuments.filter(entry => entry.id !== doc.id);
-        saveDatabase(db);
+        await saveDatabaseAsync(db);
+        if (doc.storagePath) await deleteStoredObject(doc.storagePath);
+        else { try { fs.unlinkSync(path.join(KNOWLEDGE_DIR, doc.id + doc.extension)); } catch {} }
         return sendJson(res, 200, { ok: true });
       }
     }
 
     if (route === '/api/campus-sahayak/contacts' && req.method === 'GET') {
-      const db = loadDatabase();
+      const db = await loadDatabaseAsync();
       const contacts = db.emergencyContacts[department] || {};
       return sendJson(res, 200, { contacts, department, cachedAt: new Date().toISOString() });
     }
@@ -475,9 +520,9 @@ async function handleApi(req, res, url) {
       if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
       const body = await readJson(req, 32 * 1024);
       const contacts = sanitizeEmergencyContacts(body.contacts);
-      const db = loadDatabase();
+      const db = await loadDatabaseAsync();
       db.emergencyContacts[department] = contacts;
-      saveDatabase(db);
+      await saveDatabaseAsync(db);
       return sendJson(res, 200, { contacts, savedAt: new Date().toISOString() });
     }
 
@@ -489,11 +534,11 @@ async function handleApi(req, res, url) {
       if (!question) return sendJson(res, 400, { error: 'Enter a question first.' });
       const language = detectLanguage(question, String(body.language || 'auto'));
       const urgency = detectUrgency(question);
-      const db = loadDatabase();
+      const db = await loadDatabaseAsync();
       const contacts = db.emergencyContacts[department] || {};
       if (urgency) {
         recordCampusQuery(db, department, { urgency: urgency.type, topic: urgency.type });
-        saveDatabase(db);
+        await saveDatabaseAsync(db);
         return sendJson(res, 200, {
           mode: urgency.level, language, urgency: urgency.type,
           answer: emergencyMessage(urgency.type, language),
@@ -507,7 +552,7 @@ async function handleApi(req, res, url) {
       const ranked = await rankChunks(question, flatChunks, 5);
       if (!ranked.length) {
         recordCampusQuery(db, department, { unanswered: true, question, topic: classifyTopic(question) });
-        saveDatabase(db);
+        await saveDatabaseAsync(db);
         return sendJson(res, 200, { mode: 'general', language, answer: NOT_VERIFIED, sources: [], verified: false });
       }
       const sources = ranked.slice(0, 4).map((item, index) => ({
@@ -530,18 +575,18 @@ async function handleApi(req, res, url) {
       }
       const isVerified = Boolean(answer && !answer.includes(NOT_VERIFIED));
       recordCampusQuery(db, department, { unanswered: !isVerified, question, topic: classifyTopic(question) });
-      saveDatabase(db);
+      await saveDatabaseAsync(db);
       return sendJson(res, 200, { mode: 'general', language, answer, sources: sources.map(({ fullText, ...source }) => source), verified: isVerified, aiAvailable, retrieval: flatChunks.some(chunk => Array.isArray(chunk.embedding)) ? 'semantic+keyword' : 'keyword' });
     }
 
     if (route === '/api/campus-sahayak/analytics' && req.method === 'GET') {
       if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can view CampusSahayak analytics.' });
-      const db = loadDatabase();
+      const db = await loadDatabaseAsync();
       return sendJson(res, 200, { analytics: db.campusSahayakAnalytics[department] || { queries: 0, unanswered: [], emergencyAlerts: 0, topicCounts: {}, recentEvents: [] } });
     }
 
     if (route === '/api/campus-sahayak/offline-pack' && req.method === 'GET') {
-      const db = loadDatabase();
+      const db = await loadDatabaseAsync();
       return sendJson(res, 200, { contacts: db.emergencyContacts[department] || {}, department, savedAt: new Date().toISOString() });
     }
   }

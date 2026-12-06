@@ -125,16 +125,33 @@ The selected department and semester are stored on the student account. The stud
 
 Each account is permanently assigned to one department in the user record. The API checks the session role and department on every protected data or file request. UI visibility is only an extra convenience; it is not the security boundary.
 
+## Supabase persistence (recommended for Render)
+
+The app can use Supabase for persistent shared department data and private uploaded files. Without the Supabase variables below, it falls back to the local JSON database and local folders, which are not durable on hosts with an ephemeral filesystem.
+
+1. Open your Supabase project and run `supabase/setup.sql` once in **SQL Editor**. This creates the `college_hub_state` table and the private `college-documents` Storage bucket.
+2. In Render, set these server-side environment variables:
+
+   | Key | Value |
+   |---|---|
+   | `SUPABASE_URL` | `https://your-project-ref.supabase.co` (base URL only; do not add `/rest/v1/`) |
+   | `SUPABASE_SECRET_KEY` | Your `sb_secret_...` key; never expose it in frontend code or GitHub |
+   | `SUPABASE_STORAGE_BUCKET` | `college-documents` |
+   | `SUPABASE_STATE_TABLE` | `college_hub_state` |
+
+3. Save the variables and redeploy Render. On the first server request, the app creates the initial Supabase state row from the deployment's local seed database if the table has no row yet.
+4. Upload a test note as department staff, then sign in as a student in the **same department**. The note and attachment should still be available after a refresh and a later redeploy.
+
+The app stores its application state in one JSONB row and files in the private bucket. This is a simple persistence layer for a small demo / contest app, not a high-concurrency production college database. Make regular backups and do not upload confidential student records. Existing data that only existed on a previous Render instance is not guaranteed to be recoverable after that instance has restarted or been redeployed; export/back up any data still visible before changing deployments.
+
 ## Data and privacy
 
-- `data/college-hub.json` stores account records, password hashes and department content.
-- `data/uploads/` stores department attachments.
-- Both paths are ignored by Git. Do not upload them to a public repository.
-- Back up the `data/` folder securely before moving or updating the server.
-- The sample app uses a JSON file database and in-memory sessions. It is suitable for a coding-contest prototype or a single-server demonstration, not a high-availability production college system.
+- When Supabase is configured, department state and account records are saved in the `college_hub_state` JSONB row, and attachments are saved in the private `college-documents` bucket.
+- Without Supabase configuration, the app uses `data/college-hub.json` and local upload folders. These local paths are ignored by Git and may be lost on ephemeral hosting.
+- Back up the managed data and uploaded documents securely. This project is a contest/demo prototype, not a high-availability production college system.
 - Accounts are provisioned by an administrator. Before real college use, connect the process to a verified student roster or institutional identity provider, add account recovery / disable workflows, and use a proper managed database with backups.
 - Deploy behind HTTPS. The server sets secure cookies when it detects HTTPS from the hosting proxy.
-- Use persistent storage on the host for both the database and uploaded files. An ephemeral hosting filesystem can lose data on restart or redeploy.
+- When running without Supabase, use persistent host storage for both the database and uploaded files; an ephemeral filesystem can lose data on restart or redeploy.
 
 ## Tests
 
@@ -287,7 +304,7 @@ The suite covers login roles, department boundaries, text indexing, source citat
 
 This is a contest/demo minimum version, not yet a production campus emergency platform:
 
-- The database is a JSON file. Use a managed database and durable file/object storage before multi-server or institutional use.
+- The Supabase option currently stores application state as one JSONB row for simplicity. Use normalized tables, proper migration/versioning and concurrency controls before multi-server or institutional use.
 - Embedding vectors are stored in the JSON database. For a larger knowledge base, migrate to a dedicated vector database such as PostgreSQL with pgvector, and re-index all documents.
 - Department staff are the department-level admins. A separately governed global admin / audit workflow is not included.
 - Emergency contacts and instructions must be verified by the college before use. The assistant does not contact emergency responders automatically.
