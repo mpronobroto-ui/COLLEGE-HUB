@@ -2,7 +2,7 @@
   "name": "college-hub",
   "version": "5.4.2",
   "private": true,
-  "description": "Multi-college portal with password-only ID login, scoped teaching workspaces, configurable courses/sections and first-time Supabase setup safeguards",
+  "description": "Multi-college portal with password-only ID login, scoped teaching workspaces and configurable courses/sections",
   "scripts": {
     "start": "node server.js",
     "serve": "node server.js",
@@ -11,7 +11,8 @@
     "create-department-user": "node scripts/create-department-user.js",
     "create-student-user": "node scripts/create-student-user.js",
     "create-college": "node scripts/create-college.js",
-    "create-college-admin": "node scripts/create-college-admin.js"
+    "create-college-admin": "node scripts/create-college-admin.js",
+    "setup-first-college": "node scripts/create-college.js"
   },
   "engines": {
     "node": ">=18"

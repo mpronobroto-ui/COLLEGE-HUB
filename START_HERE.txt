@@ -39,3 +39,7 @@ Keep Root Directory blank when package.json is at the repository root.
 
 SECURITY
 Do not upload .env, passwords or Supabase secret keys to GitHub. Give each person their own Login ID and password. This build uses one Supabase JSONB state row and is a prototype/pilot, not a production-scale SIS database.
+
+
+FIRST-TIME SUPABASE + RENDER COLLEGE REGISTRATION
+Read FIRST_TIME_SETUP_GUIDE.md. SQL Editor creates the schema; npm run create-college provisions the first college and College Admin using the app password hashing.

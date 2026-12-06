@@ -1,6 +1,4 @@
-# Multi-college setup guide (College Hub 5.4.2)
-
-For a brand-new deployment, follow [`FIRST_TIME_SETUP.md`](FIRST_TIME_SETUP.md) first. It includes the `.env.example` template and the first college administrator setup steps.
+# Multi-college setup guide (College Hub 5.4.1)
 
 ## Login model
 
