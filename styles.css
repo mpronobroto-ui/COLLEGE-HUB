@@ -61,3 +61,32 @@ body.department-view #profileForm{display:none}
 .offline-pack-entry{width:min(100%,520px);margin:16px auto 0;padding:14px;border:1px solid #f0c4bf;background:#fffafa;border-radius:15px;display:grid;gap:10px}
 .offline-pack-entry-head{display:flex;align-items:flex-start;gap:10px}.offline-pack-entry-head>span{font-size:21px}.offline-pack-entry-head strong{display:block;font-size:12px;color:#72231d}.offline-pack-entry-head small{display:block;margin-top:3px;font-size:10px;line-height:1.5;color:#85615e}.offline-pack-entry>.btn{width:100%;justify-content:center}
 .offline-pack-viewer{border-top:1px solid #f3d6d3;padding-top:10px;display:grid;gap:10px}.offline-pack-viewer[hidden]{display:none!important}.offline-pack-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.offline-pack-toolbar label{font-size:10px;font-weight:800;color:#5d6475}.offline-pack-toolbar .field{flex:1;min-width:145px;padding:7px 9px;font-size:11px}.offline-emergency-alert{border:1px solid #d92d20;background:#fff0ef;color:#76251e;border-radius:10px;padding:10px}.offline-emergency-alert strong{font-size:11px}.offline-emergency-alert p{font-size:10px;line-height:1.6;margin:4px 0 0}.offline-contact-list{display:grid;gap:7px}.offline-contact-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px;border:1px solid #e6e8ee;background:#fff;border-radius:9px}.offline-contact-row strong{display:block;font-size:10px;color:#263754}.offline-contact-row small{font-size:9px;color:#7b8699}.offline-contact-row a{flex:none;padding:6px 9px;border-radius:7px;background:#b42318;color:#fff;text-decoration:none;font-size:10px;font-weight:850}.offline-empty{font-size:10px;line-height:1.6;background:#fff;border:1px dashed #d9a6a1;border-radius:9px;padding:10px;color:#7d4a46}.offline-note{border-left:3px solid #d6a229;background:#fff9e9;padding:9px 10px;border-radius:0 8px 8px 0}.offline-note strong{font-size:10px;color:#775600}.offline-note p{margin:4px 0 0;font-size:10px;line-height:1.6;color:#625538;white-space:pre-wrap}.offline-map-link{font-size:10px;font-weight:850;color:#2446a8}.offline-pack-timestamp{font-size:9px;line-height:1.5;color:#8b92a1}
+
+/* Attendance workspace */
+.attendance-panel{margin-bottom:16px}.attendance-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:end}.attendance-topic{grid-column:1/-1}.attendance-load-action{display:flex;align-items:end}.attendance-load-action .btn{width:100%}.attendance-roster-area{margin-top:18px}.attendance-roster-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}.attendance-roster-head b{display:block;font-size:12px;color:var(--ink)}.attendance-roster-head small{display:block;color:var(--muted);font-size:10px;margin-top:2px}.attendance-bulk{display:flex;gap:8px;flex-wrap:wrap}.attendance-status-select{min-width:130px;padding:7px 9px;font-size:11px}.attendance-table{min-width:660px}.attendance-form-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}.attendance-form-actions .btn:disabled{opacity:.5;cursor:not-allowed;transform:none}.attendance-status{font-size:11px;color:var(--muted)}.danger-link{color:#b42318}.attendance-summary{grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:16px}.attendance-stat{min-width:0}.attendance-stat .stat-value{font-size:22px}.attendance-stat .stat-note{max-width:170px;line-height:1.4}.attendance-panel[hidden]{display:none!important}
+body.student-view #attendanceStaffPanel,body.student-view #attendanceHistoryPanel{display:none!important}body.department-view #attendanceStudentPanel{display:none!important}
+@media(max-width:900px){.attendance-summary{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.attendance-form{grid-template-columns:1fr}.attendance-topic{grid-column:auto}.attendance-roster-head{align-items:flex-start;flex-direction:column}.attendance-summary{grid-template-columns:1fr 1fr}.attendance-form-actions{align-items:flex-start;flex-direction:column}}
+
+/* Configurable course / programme settings for attendance */
+.attendance-programme-settings[hidden],#attendanceProgrammeSettings[hidden]{display:none!important}
+.programme-list{margin-top:16px;display:grid;gap:10px}
+.programme-list-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;color:var(--ink);font-size:12px}
+.programme-list-heading small{color:var(--muted);font-size:10px}
+.programme-item{border:1px solid var(--line);border-radius:12px;padding:12px;display:grid;gap:10px;background:var(--surface, #fff)}
+.programme-item-fields{display:grid;grid-template-columns:minmax(180px,2fr) minmax(110px,1fr) minmax(100px,.7fr);gap:10px;align-items:end}
+.programme-item-fields .form-field label{display:block;color:var(--muted);font-size:10px;margin-bottom:5px}
+.programme-item-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.programme-item-actions small{color:var(--muted);font-size:10px}
+.attendance-student-context{margin-bottom:14px;color:var(--ink);font-size:13px}
+@media(max-width:760px){.programme-item-fields{grid-template-columns:1fr}.programme-list-heading{align-items:flex-start;flex-direction:column}}
+
+/* College administrator account management */
+.college-admin-panel { margin-bottom: 18px; }
+.college-admin-panel > .panel-head h2 { margin: 3px 0 4px; }
+.admin-capacity-grid { margin: 14px 0 18px; }
+.admin-capacity-grid .stat { min-width: 0; }
+.college-admin-panel .sahayak-form { display: grid; gap: 11px; }
+.college-admin-panel .form-field { display: grid; gap: 5px; }
+.college-admin-panel .form-field label { font-size: 12px; font-weight: 650; color: var(--muted, #67738d); }
+.college-admin-panel .sahayak-form .btn { width: 100%; }

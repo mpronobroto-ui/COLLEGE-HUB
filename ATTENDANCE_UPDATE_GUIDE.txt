@@ -1,0 +1,44 @@
+COLLEGE HUB 5.4.1 — ATTENDANCE / COURSE SETUP
+
+COURSE STRUCTURE
+- College administrator opens Attendance -> Course & programme settings.
+- Add each course/programme with its official name/code, semester count (1-20) and section list (for example A,B,C,D).
+- Different programmes can have different semester counts: an MCA can have 4, BCA 6 and BTech 8. The app does not force every course to use 8 semesters.
+- The maximum allowed number of sections per course is configured in Settings -> Manage this college.
+
+STUDENT ROSTER
+- College administrator provisions students through Settings -> Manage this college -> Create student login.
+- Each student gets an individual non-email Login ID and private password.
+- Assign the student to the correct college, branch, course, semester and section.
+- A student only sees their own attendance history and percentage.
+
+TEACHER ACCESS
+- College administrator creates a teacher/staff account and assigns branch, course, semester and section access.
+- Teacher signs in using college code + Login ID + password.
+- After credentials are verified, the teacher sees a list of only the assigned branch/course/semester/section workspaces and selects one.
+- For multiple separated assignments or multiple branches, the trusted provisioning script supports COLLEGE_HUB_ASSIGNMENTS JSON.
+
+MARKING ATTENDANCE
+1. Teacher selects assigned course, semester and section.
+2. Enter subject and date (period/topic are optional).
+3. Load the roster.
+4. Mark each registered student Present, Absent, Late or Excused.
+5. Save. The server checks that each student belongs to the selected college, branch, course, semester and section.
+
+ATTENDANCE CALCULATION
+(Present + Late) / (Present + Late + Absent) x 100. Excused entries do not count in the denominator.
+
+SUPABASE
+- Attendance uses the existing college_hub_state row in the configured Supabase project.
+- The private college-documents bucket is for attachments and notes, not attendance data.
+- No additional SQL migration or Render environment variable is required for attendance/course configuration.
+
+RENDER
+Build: npm install && npm test && npm run seed-demo
+Start: npm start
+Keep Root Directory blank if package.json is at the repository root.
+
+IMPORTANT
+- The app does not use Gmail/email for login. Every student and staff member needs an individually issued Login ID and private password.
+- Attendance is manually marked by assigned staff. It is not GPS, QR, biometric or automatic presence verification.
+- This prototype stores structured data in one Supabase JSONB state row. Migrate to normalized RLS-protected tables before operating many large colleges at production scale.

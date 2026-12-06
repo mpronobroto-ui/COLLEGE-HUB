@@ -1,15 +1,19 @@
 {
   "name": "college-hub",
-  "version": "5.1.0",
+  "version": "5.4.1",
   "private": true,
-  "description": "Department-separated college portal with CampusSahayak source-cited AI and emergency support",
+  "description": "Multi-college portal with password-only ID login, scoped teaching workspaces and configurable courses/sections",
   "scripts": {
     "start": "node server.js",
     "serve": "node server.js",
     "test": "node --test tests/*.test.cjs",
     "seed-demo": "node scripts/seed-demo.js",
     "create-department-user": "node scripts/create-department-user.js",
-    "create-student-user": "node scripts/create-student-user.js"
+    "create-student-user": "node scripts/create-student-user.js",
+    "create-college": "node scripts/create-college.js",
+    "create-college-admin": "node scripts/create-college-admin.js"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  }
 }

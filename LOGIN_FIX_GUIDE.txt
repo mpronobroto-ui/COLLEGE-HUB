@@ -1,0 +1,35 @@
+COLLEGE HUB 5.4.1 — LOGIN AND ACCOUNT GUIDE
+
+LOGIN FORMAT
+1. Select the correct college.
+2. Select Student or Teacher / staff.
+3. Enter the unique non-email Login ID issued by the college.
+4. Enter the private password.
+
+Gmail/email is not a login option. A Login ID can be a staff ID, employee number, roll number or college-issued username. The Login ID must be unique inside its college. A password alone is not an account identifier; each person should have their own Login ID and private password.
+
+TEACHER LOGIN
+After valid credentials are accepted, a teacher sees only their assigned branch, course, semester and section scopes. They select the workspace they need and then enter it. If a teacher should see another scope, the college administrator must add that assignment.
+
+COLLEGE ADMIN
+The college administrator signs in through Teacher / staff using the college code, admin Login ID and password. Open Settings -> Manage this college to:
+- Create teacher/staff accounts.
+- Create student accounts.
+- Set account/branch/section capacity limits.
+- Add branches.
+- Rename the college and change its college code.
+Courses, semester counts and section labels are configured under Attendance -> Course & programme settings.
+
+IF THERE IS NO ADMIN LOGIN YET
+On a trusted setup computer with the project's .env connected to the correct Supabase project, set COLLEGE_CODE, COLLEGE_ADMIN_USERNAME, COLLEGE_ADMIN_PASSWORD (12+ characters), and optionally COLLEGE_ADMIN_NAME. Then run:
+
+npm run create-college-admin
+
+For a brand-new institution, use NEW_COLLEGE_CODE, NEW_COLLEGE_NAME, NEW_COLLEGE_BRANCHES, NEW_COLLEGE_ADMIN_USERNAME and NEW_COLLEGE_ADMIN_PASSWORD, with optional NEW_COLLEGE_MAX_TEACHERS, NEW_COLLEGE_MAX_STUDENTS, NEW_COLLEGE_MAX_BRANCHES and NEW_COLLEGE_MAX_SECTIONS, then run:
+
+npm run create-college
+
+DEMO LOGIN
+Local demo only: college code DEFAULT; admin.demo, staff IDs cse.staff.demo / aiml.staff.demo / ece.staff.demo, student.demo; local demo password CollegeHub-Demo-2026!. Never use these sample credentials for a real institution. On Supabase deployments demo seeding is disabled by default.
+
+Do not share passwords in screenshots or public messages. If a user forgets a password, the college administrator must issue a new one through the approved account management process; this prototype does not include self-service email recovery.

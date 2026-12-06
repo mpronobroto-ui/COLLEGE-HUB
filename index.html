@@ -18,32 +18,37 @@
     <div class="auth-card">
       <div class="portal-tabs" role="tablist" aria-label="Choose your login">
         <button type="button" class="portal-tab active" data-portal="student" role="tab" aria-selected="true">Student login</button>
-        <button type="button" class="portal-tab" data-portal="department" role="tab" aria-selected="false">Department login</button>
+        <button type="button" class="portal-tab" data-portal="department" role="tab" aria-selected="false">Teacher / staff login</button>
       </div>
       <form id="loginForm" class="auth-form">
         <div class="auth-card-title" id="loginTitle">Student workspace</div>
-        <p class="auth-card-sub" id="loginSub">Sign in with your department-issued student account.</p>
-        <label class="auth-label" for="loginEmail">Email address</label>
-        <input class="field auth-input" id="loginEmail" name="email" type="email" autocomplete="username" required placeholder="name@college.edu" />
-        <div id="departmentLoginField">
-          <label class="auth-label" for="loginDepartment">Choose your department</label>
-          <select class="field auth-input" id="loginDepartment" name="department" required></select>
-        </div>
+        <p class="auth-card-sub" id="loginSub">Use the unique login ID issued by your college.</p>
+        <label class="auth-label" for="loginCollege">College</label>
+        <select class="field auth-input" id="loginCollege" name="collegeCode" required><option value="">Loading colleges…</option></select>
+        <label class="auth-label" for="loginUsername">Unique Login ID</label>
+        <input class="field auth-input" id="loginUsername" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="64" pattern="[A-Za-z0-9._-]{3,64}" title="Use 3–64 letters, numbers, dots, underscores or hyphens; do not use an email address." placeholder="Student roll number or staff ID" />
         <label class="auth-label" for="loginPassword">Password</label>
-        <input class="field auth-input" id="loginPassword" name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="At least 10 characters" />
+        <input class="field auth-input" id="loginPassword" name="password" type="password" autocomplete="current-password" required minlength="12" placeholder="Enter your private password" />
         <div class="auth-error" id="loginError" role="alert"></div>
         <button class="btn auth-submit" type="submit" id="loginSubmit">Sign in as student</button>
-        <div class="auth-switch-note">Need an account? Contact your department office to have a student or staff login created.</div>
+        <div class="auth-switch-note">Your college administrator issues your login ID and password. Email is not used to sign in.</div>
       </form>
-      <div class="auth-footnote"><span>🔒</span> Separate student and department permissions. Student and department accounts are issued by an authorised administrator.</div>
+      <div id="teacherScopeStep" class="auth-form" hidden>
+        <div class="auth-card-title">Choose your teaching workspace</div>
+        <p class="auth-card-sub" id="teacherScopeSub">Select an assigned branch and section to enter.</p>
+        <label class="auth-label" for="teacherScope">Branch / section</label>
+        <select class="field auth-input" id="teacherScope" required></select>
+        <div class="auth-error" id="teacherScopeError" role="alert"></div>
+        <button class="btn auth-submit" type="button" id="teacherScopeContinue">Continue to workspace</button>
+        <button class="text-link" type="button" id="teacherScopeBack">Back to login</button>
+      </div>
+      <div class="auth-footnote"><span>🔒</span> Every college has its own student and staff accounts, courses, sections and records.</div>
     </div>
     <section class="offline-pack-entry" aria-labelledby="offlinePackHeading">
       <div class="offline-pack-entry-head"><span aria-hidden="true">🆘</span><div><strong id="offlinePackHeading">Emergency information</strong><small>Open the last campus contacts and critical instructions saved on this device.</small></div></div>
       <button class="btn secondary" type="button" id="openOfflinePack">Open saved emergency pack</button>
       <div class="offline-pack-viewer" id="offlineEmergencyViewer" hidden>
-        <div class="offline-pack-toolbar"><label for="offlineEmergencyDepartment">Department</label><select class="field" id="offlineEmergencyDepartment">
-          <option value="AIML">CSE (AI & ML)</option><option value="CSE">CSE</option><option value="IT">IT</option><option value="ECE">ECE</option><option value="EE">EE</option><option value="EEE">EEE</option><option value="ME">Mechanical</option><option value="CE">Civil</option><option value="BSH">Basic Science & Humanities</option><option value="OTHER">Other</option>
-        </select><button type="button" class="text-link" id="closeOfflinePack">Close</button></div>
+        <div class="offline-pack-toolbar"><label for="offlineCollege">College</label><select class="field" id="offlineCollege"><option value="">Choose college</option></select><label for="offlineEmergencyDepartment">Branch</label><select class="field" id="offlineEmergencyDepartment"><option value="">Choose branch</option></select><button type="button" class="text-link" id="closeOfflinePack">Close</button></div>
         <div id="offlineEmergencyContent" aria-live="polite"><p>Select your department to view its saved emergency information.</p></div>
       </div>
     </section>
@@ -56,6 +61,7 @@
   <div><div class="nav-label" id="navLabel">Workspace</div><nav class="nav" id="nav">
     <button class="active" data-page="dashboard"><span class="nav-icon">⌂</span>Dashboard</button>
     <button data-page="calendar"><span class="nav-icon">▦</span>Semester calendar</button>
+    <button data-page="attendance"><span class="nav-icon">✓</span>Attendance</button>
     <button data-page="notes"><span class="nav-icon">▤</span>Notes & materials</button>
     <button data-page="papers"><span class="nav-icon">▧</span>CA previous papers</button>
     <button data-page="insights"><span class="nav-icon">▥</span>Suggestion insights</button>
@@ -88,6 +94,46 @@
  <div class="demo-banner"><span>ⓘ</span><span>Enter dates from your official college timetable or notice board. The app does not fetch or verify dates automatically.</span></div>
  <div class="toolbar"><select class="field" id="eventFilter"><option value="all">All event types</option><option>CA exam</option><option>Assignment</option><option>Semester exam</option><option>Holiday</option><option>Class / timetable</option><option>Result / registration</option><option>Deadline</option><option>Other</option></select><input class="field" id="eventSearch" placeholder="Search dates…" /></div>
  <div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Event</th><th>Type</th><th>Subject / details</th><th>Actions</th></tr></thead><tbody id="eventsTable"></tbody></table></div>
+</section>
+<section class="section" id="page-attendance">
+ <div class="page-head"><div><div class="eyebrow">ATTENDANCE TRACKER</div><h1>Attendance</h1><p class="subhead">Department staff can record class attendance. Students can view only their own records.</p></div></div>
+ <div id="attendanceProgrammeSettings" class="panel attendance-panel">
+  <div class="panel-head"><div><div class="panel-title">Course & programme settings</div><div class="panel-sub">College administrators configure each programme, its semester count and its sections.</div></div><span class="tag blue">College administrator</span></div>
+  <form id="programmeCreateForm" class="attendance-form">
+   <div class="form-field"><label for="programmeName">Course / programme name</label><input class="field" id="programmeName" maxlength="120" required placeholder="e.g. BTech Computer Science" /></div>
+   <div class="form-field"><label for="programmeCode">Course code (optional)</label><input class="field" id="programmeCode" maxlength="30" placeholder="e.g. BTECH-CSE" /></div>
+   <div class="form-field"><label for="programmeSemesterCount">Number of semesters</label><input class="field" id="programmeSemesterCount" type="number" min="1" max="20" step="1" value="8" required /></div>
+   <div class="form-field"><label for="programmeSections">Sections (comma separated)</label><input class="field" id="programmeSections" maxlength="300" value="A" required placeholder="e.g. A, B, C" /></div>
+   <div class="attendance-load-action"><button class="btn" type="submit">＋ Add course / programme</button></div>
+  </form>
+  <div class="panel-sub" style="margin-top:10px">You can set 4 semesters for a two-year programme, 8 for a four-year programme, or another count from 1 to 20. Existing programmes with students or attendance cannot be deleted.</div>
+  <div id="attendanceProgrammeList" class="programme-list"></div>
+ </div>
+ <div id="attendanceProgrammeAdminNote" class="panel attendance-panel" hidden><b>Programme setup is managed by your college administrator.</b><p class="panel-sub">You can record attendance only for the courses and sections assigned to your teaching login.</p></div>
+ <div id="attendanceStaffPanel" class="panel attendance-panel">
+  <div class="panel-head"><div><div class="panel-title">Mark class attendance</div><div class="panel-sub">Choose a course and one of its semesters, then load the matching student list.</div></div><span class="tag blue">Department staff</span></div>
+  <form id="attendanceSessionForm" class="attendance-form">
+   <div class="form-field"><label for="attendanceProgramme">Course / programme</label><select class="field" id="attendanceProgramme" required><option value="">Add or select a course first</option></select></div>
+   <div class="form-field"><label for="attendanceSemester">Semester</label><select class="field" id="attendanceSemester" required><option value="">Select a course first</option></select></div>
+   <div class="form-field"><label for="attendanceSection">Section</label><select class="field" id="attendanceSection" required><option value="">Select a course first</option></select></div>
+   <div class="form-field"><label for="attendanceSubject">Subject</label><input class="field" id="attendanceSubject" maxlength="120" required placeholder="e.g. Engineering Mathematics" /></div>
+   <div class="form-field"><label for="attendanceDate">Class date</label><input class="field" id="attendanceDate" type="date" required /></div>
+   <div class="form-field"><label for="attendancePeriod">Period / class time (optional)</label><input class="field" id="attendancePeriod" maxlength="60" placeholder="e.g. Period 2 · 10:00 AM" /></div>
+   <div class="form-field attendance-topic"><label for="attendanceTopic">Topic covered (optional)</label><input class="field" id="attendanceTopic" maxlength="160" placeholder="e.g. Eigenvalues" /></div>
+   <div class="attendance-load-action"><button class="btn secondary" id="attendanceLoadRoster" type="button">Load student list</button></div>
+  </form>
+  <div id="attendanceRosterArea" class="attendance-roster-area"><div class="empty"><b>Choose a semester</b>Load the student list to start marking attendance.</div></div>
+  <div class="attendance-form-actions"><button class="btn" id="attendanceSaveBtn" type="button" disabled>Save attendance</button><span id="attendanceStatus" class="attendance-status" role="status"></span></div>
+ </div>
+ <div id="attendanceStudentPanel" class="attendance-panel">
+  <div id="attendanceStudentContext" class="panel attendance-student-context"></div>
+  <div id="attendanceStudentSummary" class="grid attendance-summary"></div>
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">My attendance records</div><div class="panel-sub">Only attendance marked for your account is shown here.</div></div><button class="btn secondary small" type="button" id="attendanceRefreshStudent">Refresh</button></div><div id="attendanceStudentRecords"></div></div>
+ </div>
+ <div id="attendanceHistoryPanel" class="panel attendance-panel" hidden>
+  <div class="panel-head"><div><div class="panel-title">Attendance history</div><div class="panel-sub" id="attendanceHistorySubtitle">Saved class sessions for the selected semester.</div></div><button class="btn secondary small" type="button" id="attendanceRefreshStaff">Refresh</button></div>
+  <div id="attendanceHistory"></div>
+ </div>
 </section>
 <section class="section" id="page-notes">
  <div class="page-head"><div><div class="eyebrow">YOUR STUDY LIBRARY</div><h1>Notes & materials</h1><p class="subhead">Keep class notes, handouts, syllabus files and useful links together.</p></div><button class="btn" data-action="add-resource">＋ Add resource</button></div>
@@ -145,6 +191,66 @@
 </section>
 <section class="section" id="page-settings">
  <div class="page-head"><div><div class="eyebrow">PERSONALISE YOUR SPACE</div><h1>Account & data settings</h1><p class="subhead">View your access details and manage your department backup.</p></div></div>
+ <section id="collegeAdminPanel" class="panel college-admin-panel" hidden aria-labelledby="collegeAdminHeading">
+  <div class="panel-head"><div><div class="eyebrow">COLLEGE-WIDE ADMINISTRATION</div><h2 class="panel-title" id="collegeAdminHeading">Manage this college</h2><p class="panel-sub" id="collegeAdminIdentity">Loading college configuration…</p></div><button class="btn secondary small" id="refreshCollegeAdmin" type="button">Refresh</button></div>
+  <div class="grid stats admin-capacity-grid">
+   <div class="stat"><div><div class="stat-label">Teacher / staff accounts</div><div class="stat-value" id="adminTeacherCount">—</div><div class="stat-note" id="adminTeacherLimit">Configured capacity</div></div><div class="stat-icon soft-blue">T</div></div>
+   <div class="stat"><div><div class="stat-label">Student accounts</div><div class="stat-value" id="adminStudentCount">—</div><div class="stat-note" id="adminStudentLimit">Configured capacity</div></div><div class="stat-icon soft-teal">S</div></div>
+   <div class="stat"><div><div class="stat-label">Branches</div><div class="stat-value" id="adminBranchCount">—</div><div class="stat-note" id="adminBranchLimit">Configured capacity</div></div><div class="stat-icon soft-amber">B</div></div>
+  </div>
+  <div class="grid two-col">
+   <div class="panel setting-card"><h3>Create teacher / staff login</h3><p>Issue a unique non-email Login ID and private password. After signing in, the teacher will choose only the branch, course and section assigned here.</p>
+    <form id="adminTeacherForm" class="sahayak-form">
+     <div class="form-field"><label for="adminTeacherName">Teacher name</label><input class="field" id="adminTeacherName" required maxlength="120" /></div>
+     <div class="form-field"><label for="adminTeacherLoginId">Unique Login ID</label><input class="field" id="adminTeacherLoginId" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._-]{3,64}" autocomplete="off" placeholder="e.g. staff.cse.014" /></div>
+     <div class="form-field"><label for="adminTeacherPassword">Temporary password (12+ characters)</label><input class="field" id="adminTeacherPassword" type="password" required minlength="12" autocomplete="new-password" /></div>
+     <div class="form-field"><label for="adminTeacherBranch">Assigned branch</label><select class="field" id="adminTeacherBranch" required></select></div>
+     <div class="form-field"><label for="adminTeacherProgramme">Assigned course / programme</label><select class="field" id="adminTeacherProgramme" required></select></div>
+     <div class="form-field"><label for="adminTeacherSemester">Semester access</label><select class="field" id="adminTeacherSemester"><option value="*">All semesters</option></select></div>
+     <div class="form-field"><label for="adminTeacherSection">Section access</label><select class="field" id="adminTeacherSection"><option value="*">All sections</option></select></div>
+     <button class="btn" id="adminTeacherCreate" type="submit">Create teacher account</button><p class="sahayak-muted" id="adminTeacherStatus" role="status"></p>
+    </form>
+   </div>
+   <div class="panel setting-card"><h3>Create student login</h3><p>Register a student against a configured branch, course, semester and section. The student will see only their own attendance and college workspace.</p>
+    <form id="adminStudentForm" class="sahayak-form">
+     <div class="form-field"><label for="adminStudentName">Student name</label><input class="field" id="adminStudentName" required maxlength="120" /></div>
+     <div class="form-field"><label for="adminStudentLoginId">Unique Login ID / roll number</label><input class="field" id="adminStudentLoginId" required minlength="3" maxlength="64" pattern="[A-Za-z0-9._-]{3,64}" autocomplete="off" /></div>
+     <div class="form-field"><label for="adminStudentPassword">Temporary password (12+ characters)</label><input class="field" id="adminStudentPassword" type="password" required minlength="12" autocomplete="new-password" /></div>
+     <div class="form-field"><label for="adminStudentBranch">Branch</label><select class="field" id="adminStudentBranch" required></select></div>
+     <div class="form-field"><label for="adminStudentProgramme">Course / programme</label><select class="field" id="adminStudentProgramme" required></select></div>
+     <div class="form-field"><label for="adminStudentSemester">Semester</label><select class="field" id="adminStudentSemester" required></select></div>
+     <div class="form-field"><label for="adminStudentSection">Section</label><select class="field" id="adminStudentSection" required></select></div>
+     <button class="btn" id="adminStudentCreate" type="submit">Create student account</button><p class="sahayak-muted" id="adminStudentStatus" role="status"></p>
+    </form>
+   </div>
+  </div>
+  <div class="grid two-col" style="margin-top:16px">
+   <div class="panel setting-card"><h3>College identity</h3><p>Set the name and unique code students and teachers will select at sign-in. Changing the code affects the next login but does not change existing accounts.</p>
+    <form id="adminCollegeProfileForm" class="sahayak-form">
+     <div class="form-field"><label for="adminCollegeName">College / university name</label><input class="field" id="adminCollegeName" required minlength="2" maxlength="160" /></div>
+     <div class="form-field"><label for="adminCollegeCode">Unique college code</label><input class="field" id="adminCollegeCode" required minlength="3" maxlength="30" autocapitalize="characters" /></div>
+     <button class="btn" id="adminCollegeProfileSave" type="submit">Save college identity</button><p class="sahayak-muted" id="adminCollegeProfileStatus" role="status"></p>
+    </form>
+   </div>
+   <div class="panel setting-card"><h3>College capacity limits</h3><p>Set the maximum number of teacher/staff accounts, student accounts, branches and sections allowed per course in this college.</p>
+    <form id="adminCapacityForm" class="sahayak-form">
+     <div class="form-field"><label for="adminMaxTeachers">Maximum teachers / staff</label><input class="field" id="adminMaxTeachers" type="number" min="1" max="100000" required /></div>
+     <div class="form-field"><label for="adminMaxStudents">Maximum students</label><input class="field" id="adminMaxStudents" type="number" min="1" max="1000000" required /></div>
+     <div class="form-field"><label for="adminMaxBranches">Maximum branches</label><input class="field" id="adminMaxBranches" type="number" min="1" max="500" required /></div>
+     <div class="form-field"><label for="adminMaxSections">Maximum sections per course</label><input class="field" id="adminMaxSections" type="number" min="1" max="200" required /></div>
+     <button class="btn" id="adminCapacitySave" type="submit">Save college limits</button><p class="sahayak-muted" id="adminCapacityStatus" role="status"></p>
+    </form>
+   </div>
+   <div class="panel setting-card"><h3>Add a branch / section</h3><p>Add a branch within the configured branch limit. Courses and their section labels are then configured under Attendance → Course & programme settings.</p>
+    <form id="adminBranchForm" class="sahayak-form">
+     <div class="form-field"><label for="adminBranchCode">Branch code</label><input class="field" id="adminBranchCode" required minlength="2" maxlength="30" placeholder="e.g. MECH" /></div>
+     <div class="form-field"><label for="adminBranchName">Branch name</label><input class="field" id="adminBranchName" required minlength="2" maxlength="120" placeholder="e.g. Mechanical Engineering" /></div>
+     <button class="btn" id="adminBranchCreate" type="submit">Add branch</button><p class="sahayak-muted" id="adminBranchStatus" role="status"></p>
+    </form>
+   </div>
+  </div>
+  <p class="sahayak-muted">Each college has separate accounts and department data. New college tenants are registered by the platform operator; once created, that college administrator can manage accounts, add branches and adjust its capacity limits. A teacher can be assigned to one workspace here; for multiple branch/course assignments, use the administrator provisioning script in the setup guide.</p>
+ </section>
  <div class="grid settings-grid">
   <div class="panel setting-card"><h3>Signed-in account</h3><p id="accountDetails">Your account information appears here.</p><div class="tag blue">Role-based access enabled</div></div>
   <div class="panel setting-card"><h3>Department data</h3><p>Department staff publish shared semester dates, notes, CA papers, suggestions and notices. Students in this department can view the published information.</p><div class="tag green">Department-separated workspace</div></div>
