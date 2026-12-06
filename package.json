@@ -1,6 +1,6 @@
 {
   "name": "college-hub",
-  "version": "4.0.0",
+  "version": "5.1.0",
   "private": true,
   "description": "Department-separated college portal with CampusSahayak source-cited AI and emergency support",
   "scripts": {

@@ -5,6 +5,12 @@ const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
+// API tests must use isolated temporary storage, never the live Supabase project.
+// The Supabase persistence tests mock fetch separately in their own test file.
+for (const key of ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'SUPABASE_STORAGE_BUCKET', 'SUPABASE_STATE_TABLE']) {
+  delete process.env[key];
+}
+
 delete process.env.AI_API_KEY;
 delete process.env.AI_CHAT_MODEL;
 delete process.env.AI_EMBEDDING_MODEL;
