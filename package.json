@@ -1,8 +1,8 @@
 {
   "name": "college-hub",
-  "version": "5.4.1",
+  "version": "5.4.2",
   "private": true,
-  "description": "Multi-college portal with password-only ID login, scoped teaching workspaces and configurable courses/sections",
+  "description": "Multi-college portal with password-only ID login, scoped teaching workspaces, configurable courses/sections and first-time Supabase setup safeguards",
   "scripts": {
     "start": "node server.js",
     "serve": "node server.js",

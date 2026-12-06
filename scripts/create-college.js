@@ -11,6 +11,12 @@ function positiveInt(value, fallback, max) {
 }
 
 async function main() {
+  // This command provisions the tenant used by the deployed Render app. Refuse
+  // local-only setup so a successful-looking command cannot create an account
+  // that is invisible to the Supabase-backed deployment.
+  if (!String(process.env.SUPABASE_URL || '').trim() || !String(process.env.SUPABASE_SECRET_KEY || '').trim()) {
+    throw new Error('Supabase is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY in .env before running npm run create-college. This command must write to the same Supabase project used by Render.');
+  }
   const code = String(process.env.NEW_COLLEGE_CODE || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
   const name = String(process.env.NEW_COLLEGE_NAME || '').trim().slice(0, 160);
   const rawAdminUsername = String(process.env.NEW_COLLEGE_ADMIN_USERNAME || '').trim();
@@ -38,10 +44,20 @@ async function main() {
   if (departments.length > limits.maxBranches) throw new Error(`This college has ${departments.length} branches, above its configured limit of ${limits.maxBranches}.`);
 
   const db = await loadDatabaseAsync();
-  if (db.colleges.some(item => item.code === code)) throw new Error(`College code ${code} is already registered.`);
-  const id = crypto.randomUUID();
-  const college = { id, code, name, departments, limits, createdAt: new Date().toISOString() };
-  db.colleges.push(college);
+  if (db.colleges.some(item => item.code === code && item.id !== 'default')) throw new Error(`College code ${code} is already registered.`);
+  const now = new Date().toISOString();
+  // On a genuinely empty first install, turn the built-in placeholder tenant
+  // into the real college. This prevents an extra 'Your College' entry in the
+  // login dropdown. If the default tenant already has accounts or other tenants
+  // exist, provision a separate tenant and preserve existing data.
+  const defaultTenant = db.colleges.find(item => item.id === 'default');
+  const defaultTenantHasUsers = db.users.some(user => (user.collegeId || 'default') === 'default');
+  const otherTenantExists = db.colleges.some(item => item.id !== 'default');
+  const reuseDefaultTenant = Boolean(defaultTenant && !defaultTenantHasUsers && !otherTenantExists);
+  const id = reuseDefaultTenant ? 'default' : crypto.randomUUID();
+  const college = { id, code, name, departments, limits, createdAt: now };
+  if (reuseDefaultTenant) Object.assign(defaultTenant, college);
+  else db.colleges.push(college);
   for (const branch of departments) {
     const key = tenantDepartmentKey(id, branch.id);
     db.departments[key] = emptyDepartmentData(branch.id, name);
