@@ -1,0 +1,33 @@
+COLLEGE HUB 4.0 + CAMPUS SAHAYAK — QUICK START
+
+REQUIREMENT
+- Node.js 18 or newer.
+- Do not open index.html by double-clicking it. Login and department separation need the server.
+
+RUN
+1. Open this folder in a terminal.
+2. Run: npm run seed-demo
+3. Run: npm start
+4. Open: http://localhost:8080
+
+DEMO PASSWORD
+CollegeHub-Demo-2026!
+
+DEMO ACCOUNTS
+Student login: student.demo@collegehub.demo (choose AIML)
+AIML department: aiml.department@collegehub.demo (choose AIML)
+CSE department: cse.department@collegehub.demo (choose CSE)
+ECE department: ece.department@collegehub.demo (choose ECE)
+
+All demo accounts share the demo password above. These accounts are only for local contest evaluation.
+
+STUDENT / DEPARTMENT ACCOUNTS
+Real accounts are created by an administrator using the scripts documented in README.md:
+- npm run create-student-user
+- npm run create-department-user
+
+TEST
+Run: npm test
+
+IMPORTANT
+Department data and files are stored in data/. Do not upload that folder or demo credentials to a public repository. For students at different locations to use the same portal, host the Node server behind HTTPS and configure persistent storage.

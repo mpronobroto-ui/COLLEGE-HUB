@@ -1,178 +1,296 @@
-# JARVIS AI — Groq-only Personal Workspace
+# College Hub 4.0 — CampusSahayak
 
-JARVIS is a private browser-based AI workspace powered **exclusively by GroqCloud**. It combines a FastAPI service, a responsive assistant dashboard, spreadsheet analysis, a workspace file manager, system monitoring, an audit trail, and an optional Windows companion with approval-based desktop controls.
+**College Hub** is a department-separated college information portal. Students sign in to view their own department's academic information. Department accounts sign in to publish and manage that department's semester dates, notes, CA papers, topic suggestions and announcements.
 
 ## What's included
 
-### Groq AI assistant
-- Groq Chat Completions API is the only language-model provider. There are no other AI SDKs, provider keys, or provider fallbacks in this project.
-- Default model: `qwen/qwen3.8-27b` served through Groq. No OpenAI-developed model IDs or Gemini integration are used.
-- Optional fallback IDs can be configured only after verifying that they are non-OpenAI models enabled for your Groq account.
-- Optional `GROQ_AGENT_MODEL_CODING`, `GROQ_AGENT_MODEL_DATA`, `GROQ_AGENT_MODEL_TUTOR`, `GROQ_AGENT_MODEL_PLANNER`, `GROQ_AGENT_MODEL_WRITER`, `GROQ_AGENT_MODEL_RESEARCH`, `GROQ_AGENT_MODEL_COMPUTER`, `GROQ_AGENT_MODEL_TRAVEL`, `GROQ_AGENT_MODEL_MARKETING`, and `GROQ_AGENT_MODEL_DESIGN` settings allow per-agent model selection. Leave them blank to use the main configured model; only enter model IDs enabled for your own Groq account.
-- Bounded recent-chat context to reduce token bursts, one in-flight Groq request at a time, short retry/backoff for transient provider failures, and `Retry-After`/rate-limit reset handling. Daily quotas are reported clearly and are never retried repeatedly.
-- Conversation context sent to Groq is limited to the latest 4 messages, 1,100 characters per message, and 4,200 characters total to reduce token-per-minute spikes. The browser stores local conversation history in its own local storage.
-- JSON task planning is validated server-side before any desktop plan reaches the companion.
-- Authenticated **Test Groq connection** diagnostic in Cloud monitor.
-- Current time queries use the server clock and requested city/device timezone; JARVIS does not ask the model to guess dates.
-- Current weather queries use the OpenWeather API, include the observation timestamp, and cache a city result for at most 60 seconds. Default city: Kolkata, India.
+- Separate **Student Login** and **Department Login** portals.
+- Student and department accounts are provisioned by an authorised administrator with department assignment; student accounts also store semester details.
+- Role checks are enforced by the Node.js server, not only by hiding buttons in the browser.
+- Every department has a separate content space. A user from one department cannot read another department's files or edit its records.
+- Department staff can upload PDF, office documents, text files and PNG/JPEG files (up to 10 MB per file).
+- Students can view shared materials and notices but cannot publish, edit or delete department content.
+- Transparent CA suggestion matching, evidence from saved paper records, semester calendar and `.ics` export.
+- Passwords are stored as salted scrypt hashes; sessions use HttpOnly, SameSite cookies.
+- No third-party npm dependencies are required.
 
-### Upgraded assistant interface
-- JARVIS 4.7.0 signature workspace inspired by the supplied Nexio-style visual reference: compact icon rail, searchable conversation sidebar with six quick-start agents, and a spacious main chat canvas.
-- Agent shortcuts start a real chat prompt; Tools menu links to existing Data Studio, My Files, My Computer, and Cloud Monitor panels. The sidebar can collapse on mobile.
-- All assistant deliverables are written directly in the conversation. Code appears in visible fenced blocks with Copy code, Download, and Save to My Files actions; normal writing and explanations remain in the same chat thread.
-- Code-writing mode: JARVIS provides complete runnable programs in named Markdown code blocks, also recognizing short follow-ups such as “do it” after a coding request.
-- Each generated code block includes Copy code, Download, and an explicit Save to My Files action. Code is never silently executed or saved.
-- Premium responsive three-panel dashboard with a floating desktop frame, blue glass workspace, animated holographic JARVIS orb, colorful specialist agent cards, dark/light themes, and a mobile top rail with slide-over conversation drawer.
-- Local conversation history with search, new conversation, clear conversation, and Markdown export.
-- Copy response, browser text-to-speech, and speech-to-text input where supported.
-- Keyboard shortcuts: `Ctrl/Cmd + K` focuses the composer; `Enter` sends; `Shift + Enter` adds a line.
-- Provider badge, configured model display, response model and latency metadata.
+## Run locally
 
-### Data studio and workspace
-- CSV, XLSX, and XLS uploads up to 15 MB.
-- Row/column counts, missing-value checks, duplicates, numeric summary, IQR outlier insights, preview, and simple charts.
-- Downloadable JSON analysis report.
-- Optional Groq commentary sends aggregate statistics and column labels only; it does not send the original spreadsheet rows.
-- Workspace file creation, text preview, and download.
+**This version requires Node.js 18 or newer.** It cannot run by double-clicking `index.html`, because account authentication and department permissions are checked by the server.
 
-### Windows companion
-- One-time 8-digit pairing code with five-minute expiry, per-source throttling, hashed device tokens, and device revocation.
-- Outbound HTTPS/WSS connection; it does not open a listening port on your computer.
-- Read-only PC status and filename-only search in Desktop, Documents, and Downloads run without repeated prompts. The browser no longer asks for a duplicate confirmation.
-- One local companion-terminal approval remains for desktop-changing actions, file-content searches, and file previews. This is the remaining safety boundary for operations that can affect the visible desktop or read document contents.
-- PC information now includes OS/build, CPU model and cores, memory usage, storage volumes, uptime, and battery status where available.
-- The companion saves a snapshot locally and syncs a metadata-only index of up to 2,500 files from Desktop, Documents, and Downloads every 15 minutes. The cloud copy contains filenames, local paths, sizes, and modified dates—not file contents—and supports offline lookup when the laptop is turned off. Keep the JARVIS server private because this metadata can reveal personal folder names.
-- Cached file results cannot be opened or previewed while the laptop is off. They are the last synced view, not a live view; the companion refreshes the information when the laptop is running and connected.
-- The companion never executes AI-generated shell commands, PowerShell, scripts, or arbitrary Python. It does not provide unrestricted remote desktop, arbitrary file access, deletion, unattended clicking, or automatic purchases/account actions.
-- PyAutoGUI failsafe is enabled; moving the pointer to a primary-monitor corner aborts an automation call.
+1. Extract the project folder.
+2. Open a terminal inside `college_hub`.
+3. Optional: create the demonstration accounts:
 
-### Security and operations
-- Password-protected owner session with eight-hour expiry and login throttling.
-- Strict server-side action validation, bounded inputs, security response headers, and audit history.
-- Companion heartbeat and exponential reconnect backoff with jitter.
-- Cloud monitor reports server CPU, RAM, disk, host, and operating system.
-- Activity & security shows sign-ins, pairing/revocation, companion state, file creation, and analysis events.
+   ```bash
+   npm run seed-demo
+   ```
 
+4. Start the server:
 
-## 4.3.0 — Signature workspace refresh
+   ```bash
+   npm start
+   ```
 
-- Reworked the desktop UI to more closely match the supplied reference: pale ambient outer canvas, rounded floating app frame, narrow split-pane icon rail, conversation dock, and a luminous blue chat workspace.
-- Refreshed the welcome experience with an animated glass-like JARVIS orb and four specialist quick-start cards. Existing six sidebar agents and their prompt actions remain intact.
-- Refined the responsive mobile rail and conversation drawer; explicitly keeps navigation glyphs visible at phone widths and avoids horizontal overflow.
-- Added cache-busting for the new CSS and JavaScript build.
+5. Open `http://localhost:8080` in a browser.
 
+There are no npm packages to install. The first server run creates `data/college-hub.json` and `data/uploads/` automatically.
 
-## 4.4.2 — Groq request reliability and interface refinement
+## Demo login details
 
-- Normal chat and code requests use plain-text completions. JSON Schema mode is reserved for explicit local-computer actions, where structured validation is needed.
-- If Groq rejects an action-plan schema, JARVIS safely retries once in plain text; it never executes actions from that unconstrained recovery response.
-- A shared cooldown reads Groq's rate-limit reset headers and pauses subsequent requests while the token/request window is blocked.
-- Context and output token budgets are bounded more tightly to reduce token-per-minute pressure. The app cannot bypass the account's Groq quota.
-- The Recent Chats section no longer has its own tiny scrollbar; the sidebar itself scrolls when the user expands history.
-- Specialist agents use distinct role instructions. They all default to the configured Qwen model unless optional per-agent Groq model overrides are set and the account has access to those models.
-- The existing animated ambient background is retained.
+Run `npm run seed-demo` first. It creates these local-only accounts with the same demonstration password:
 
-## Render telemetry compatibility fix (v4.2.1)
+`CollegeHub-Demo-2026!`
 
-- FastAPI native OpenTelemetry tracing, metrics, and logs are explicitly disabled because this service does not export them. This prevents an externally configured OpenTelemetry logger provider from breaking all ASGI requests and Render health checks.
-- Automatic FastAPI OpenTelemetry exporter configuration is disabled in `render.yaml` with `FASTAPI_OTEL_AUTO_CONFIGURE=false`.
-- FastAPI is pinned to `0.165.1` for reproducible deployments instead of allowing an unbounded upgrade.
+| Portal | Email | Department selector |
+|---|---|---|
+| Student | `student.demo@collegehub.demo` | AIML (select it at login) |
+| Department | `aiml.department@collegehub.demo` | AIML |
+| Department | `cse.department@collegehub.demo` | CSE |
+| Department | `ece.department@collegehub.demo` | ECE |
 
-## 1. Configure Groq
+The demonstration data in the AIML workspace is labelled as sample content. Replace it with verified college information before presenting the app as a real information source.
 
-Create a Groq API key at <https://console.groq.com/keys>. In Render, open **jarvis-ai → Environment** and set:
+**Never use the demo accounts or their shared password on a live college deployment.**
 
-| Key | Value |
-|---|---|
-| `GROQ_API_KEY` | Your private Groq API key |
-| `GROQ_MODEL_NAME` | `qwen/qwen3.8-27b` |
-| `GROQ_FALLBACK_MODELS` | *(blank by default; optional verified non-OpenAI model IDs)* |
-| `JARVIS_ADMIN_PASSWORD` | Unique password of at least 12 characters |
-| `JARVIS_SECRET_KEY` | Random secret of at least 32 characters |
-| `OPENWEATHER_API_KEY` | Required for live weather lookups |
-| `JARVIS_DEFAULT_CITY` | `Kolkata,IN` (default city when the prompt says only “weather”) |
+## Create a department account
 
-`qwen/qwen3.8-27b` is listed in Groq’s production model catalog as of this build; model availability and account access can still change. Requests are sent to `api.groq.com`; the `/openai/v1/` segment in Groq’s documented compatibility URL is only an API route format and does not select an OpenAI model or send requests to OpenAI. Model IDs and availability can vary by Groq account, plan, or deprecation. Check Groq's current [supported models](https://console.groq.com/docs/models) and [deprecation notices](https://console.groq.com/docs/deprecations) before changing the model chain. The primary model is tried first. Backups are tried only when a preceding request fails, so fallback is not a parallel request and can add delay during provider outages. The application filters out model IDs under the `openai/` namespace and any Gemini-named model IDs.
+Department staff and student accounts are created by a trusted administrator on the server. No public sign-up form can grant access to a department.
 
-Generate a secret locally in PowerShell:
+macOS / Linux:
 
-```powershell
-py -c "import secrets; print(secrets.token_urlsafe(48))"
+```bash
+COLLEGE_HUB_DEPARTMENT=CSE \
+COLLEGE_HUB_NAME="CSE Department Office" \
+COLLEGE_HUB_EMAIL="cse-office@your-college.edu" \
+COLLEGE_HUB_PASSWORD="replace-with-a-strong-password" \
+npm run create-department-user
 ```
 
-Never commit `.env`, API keys, companion config files, or device tokens to GitHub. If a key has been exposed, revoke it and create a replacement.
-
-## 2. Deploy to Render
-
-1. Extract this project ZIP.
-2. Push the **contents** of this project folder to your GitHub repository.
-3. If an older version is already deployed, replace all repository files with this build and commit the changes.
-4. In Render, confirm the service uses `render.yaml` or update the existing environment variables manually.
-5. Save environment changes and deploy the latest commit.
-6. Open `/api/health`. A configured deployment should show `version: "4.7.0"`, `ai_provider: "Groq"`, a non-empty `ai_models` list, and `auth_configured: true`. `groq_cooldown_seconds` reports the remaining local cooldown after a rate-limit response.
-7. Sign in and open **Cloud monitor → Test Groq connection** to check the actual API key/model request.
-
-The Render Blueprint uses the free plan by default. A free service can spin down after inactivity, causing a cold-start delay before the first request. Model timeouts do not remove that hosting delay. An always-on plan is needed to avoid free-instance spin-down. **For the offline PC snapshot to survive server redeploys/restarts, attach persistent storage and set `JARVIS_PERSISTENT_DIR` to its mount path** (for example, `/var/data`). Without persistent storage, the cache may be lost when the host replaces its instance. For reliable remote screen connectivity across restrictive networks, use the dedicated Linux VPS + Coturn deployment in [REMOTE_ACCESS.md](REMOTE_ACCESS.md): ordinary web hosting alone does not provide the required public TURN UDP relay ports.
-
-## 3. Pair your Windows computer
-
-1. Open the deployed JARVIS URL and sign in.
-2. Open **My computer** and click **Generate pairing code**.
-3. Extract the project on your Windows PC and open its `companion` folder.
-4. Run `PAIR_COMPANION.bat`, enter the Render URL, the one-time code, and a device name.
-5. Run `START_COMPANION.bat` and keep the terminal open.
-6. Return to JARVIS → My computer and refresh the device list. The companion automatically creates the first snapshot and sends it to the JARVIS server.
-7. Leave the companion running for updated snapshots. It refreshes the saved PC status and filename index every 15 minutes. Open **Show saved PC info & file index** to see the latest snapshot even when the laptop is offline.
-
-Python 3.11+ is required for the WebRTC companion. The batch files install companion dependencies. The local token and local snapshot are saved under `%APPDATA%\JARVISCompanion\`; do not share `config.json` or that folder. The cloud snapshot stores file names, paths, sizes, modified dates, and basic hardware details. No file contents are uploaded for the offline index.
-
-## 4. Local development
+Windows PowerShell:
 
 ```powershell
-py -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
-# Edit .env with the Groq key and JARVIS owner secrets.
-uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+$env:COLLEGE_HUB_DEPARTMENT = "CSE"
+$env:COLLEGE_HUB_NAME = "CSE Department Office"
+$env:COLLEGE_HUB_EMAIL = "cse-office@your-college.edu"
+$env:COLLEGE_HUB_PASSWORD = "replace-with-a-strong-password"
+npm run create-department-user
 ```
 
-Open <http://127.0.0.1:8000>. For local pairing, the companion accepts HTTP only for `localhost` / `127.0.0.1`. Public use must use HTTPS/WSS.
+Use a unique password with at least 10 characters. Clear the password environment variable after provisioning. Supported department codes:
 
-Run automated tests (including snapshot, approval-policy, file-search, and safety tests):
+`CSE`, `AIML`, `IT`, `ECE`, `EE`, `EEE`, `ME`, `CE`, `BSH`, `OTHER`.
+
+Student accounts are provisioned by the college administrator after checking the student roster. This prevents an unverified visitor from simply choosing a department and viewing its internal resources.
+
+
+## Create a student account
+
+macOS / Linux:
+
+```bash
+COLLEGE_HUB_DEPARTMENT=AIML \
+COLLEGE_HUB_NAME="Student Name" \
+COLLEGE_HUB_EMAIL="student@your-college.edu" \
+COLLEGE_HUB_PASSWORD="replace-with-a-strong-password" \
+COLLEGE_HUB_SEMESTER="Semester 1" \
+npm run create-student-user
+```
+
+Windows PowerShell:
 
 ```powershell
-py -m unittest discover -s tests -v
+$env:COLLEGE_HUB_DEPARTMENT = "AIML"
+$env:COLLEGE_HUB_NAME = "Student Name"
+$env:COLLEGE_HUB_EMAIL = "student@your-college.edu"
+$env:COLLEGE_HUB_PASSWORD = "replace-with-a-strong-password"
+$env:COLLEGE_HUB_SEMESTER = "Semester 1"
+npm run create-student-user
 ```
 
-## 5. Storage and privacy notes
+The selected department and semester are stored on the student account. The student must choose the same department during login. The admin should verify the student's college identity before provisioning the account.
 
-- Conversation history is stored in the browser's local storage on the device and browser where you use JARVIS. Clearing browser storage removes that local history. Use Export to save a Markdown copy.
-- Workspace files, paired-device registry, and audit history are stored under `workspace` by default.
-- Render's ordinary service filesystem is ephemeral. A restart/redeploy may erase device registrations, workspace files, and audit history. Configure a supported persistent disk and `JARVIS_PERSISTENT_DIR` (for example `/var/data`) to persist them.
-- Spreadsheet processing happens on the hosted JARVIS service. For AI commentary, only aggregate statistics and column names are sent to Groq; original data rows are not included.
-- The Windows companion terminal must remain open. There is no hidden background service.
-- JARVIS is not unrestricted remote access. Read-only status and filename lookup use no repeated approval; approve desktop changes and file-content access in the visible companion terminal.
+## Access model
 
+| Capability | Student | Department staff |
+|---|---:|---:|
+| View own department's notes and papers | Yes | Yes |
+| View own department's dates and notices | Yes | Yes |
+| View CA topic matching insights | Yes | Yes |
+| Upload shared notes / papers | No | Yes |
+| Add or edit semester dates | No | Yes |
+| Publish announcements / suggestions | No | Yes |
+| Edit another department's records | No | No |
+| Download files from another department | No | No |
 
-## 4.1.0 — Responsive workspace layout
+Each account is permanently assigned to one department in the user record. The API checks the session role and department on every protected data or file request. UI visibility is only an extra convenience; it is not the security boundary.
 
-- Fixed the desktop three-column grid using explicit named grid areas so the icon rail, conversation sidebar, and chat workspace cannot wrap into implicit rows.
-- Reworked mobile navigation into a compact top rail and a conversation drawer with a dismissible backdrop.
-- Added mobile safe-area spacing, responsive agent cards, a full-width chat composer, and overflow protection.
-- Added a cache-busted stylesheet URL so browsers fetch the current layout after deployment.
+## Data and privacy
 
+- `data/college-hub.json` stores account records, password hashes and department content.
+- `data/uploads/` stores department attachments.
+- Both paths are ignored by Git. Do not upload them to a public repository.
+- Back up the `data/` folder securely before moving or updating the server.
+- The sample app uses a JSON file database and in-memory sessions. It is suitable for a coding-contest prototype or a single-server demonstration, not a high-availability production college system.
+- Accounts are provisioned by an administrator. Before real college use, connect the process to a verified student roster or institutional identity provider, add account recovery / disable workflows, and use a proper managed database with backups.
+- Deploy behind HTTPS. The server sets secure cookies when it detects HTTPS from the hosting proxy.
+- Use persistent storage on the host for both the database and uploaded files. An ephemeral hosting filesystem can lose data on restart or redeploy.
 
-## 4.2.0 — Live-data and reliability fix
+## Tests
 
-- Added deterministic current-time handling for Kolkata, other common timezones, and the browser's timezone. Time answers are generated from the server clock, not the language model.
-- Added current OpenWeather responses with observation timestamps, configured default city, and a 60-second cache.
-- Reduced prompt history to 8 recent messages / 12,000 total characters to limit token-per-minute spikes.
-- Serialized Groq requests, retried one transient 5xx/timeout/capacity error, and respected short rate-limit retry headers without repeatedly retrying daily quota exhaustion.
-- Improved HTTP-status-specific error messages and Render log details.
-- Added delegated quick-agent click handling and a one-request-at-a-time guard to prevent duplicate concurrent submissions.
+Run:
 
+```bash
+npm test
+```
 
-## Remote access (v4.7.0)
+The tests cover the CA matching engine, calendar export, password hashing, student read-only permissions, department account selection, department data separation and department-file access.
 
-Remote screen video now uses WebRTC with DTLS-SRTP media encryption. JARVIS handles authenticated signaling; video travels directly between the browser and companion when possible, or through an optional Coturn TURN relay. The companion still requires visible local approval for each time-limited session. See [REMOTE_ACCESS.md](REMOTE_ACCESS.md) for TURN setup, firewall ports, security limits, and installation steps.
+## Suggested contest demo
+
+1. Sign in as the AIML department account and upload a note or add a CA date.
+2. Sign out and sign in as the AIML student. Show that the same content is visible but edit / upload controls are absent.
+3. Try the CSE department login and show that it has its own separate workspace.
+4. Show CA suggestion matching and the paper evidence behind each percentage.
+5. Explain the server-side role checks and the boundary between this prototype and a production college identity system.
+
+## Project structure
+
+```text
+college_hub/
+├── index.html
+├── styles.css
+├── auth.js
+├── app.js
+├── matcher.js
+├── calendar.js
+├── server.js
+├── lib/
+│   ├── database.js
+│   └── security.js
+├── scripts/
+│   ├── seed-demo.js
+│   ├── create-department-user.js
+│   └── create-student-user.js
+├── tests/
+│   ├── auth-api.test.cjs
+│   └── security.test.cjs
+├── docs/
+└── data/                 # created locally; excluded from Git
+```
+
+## License
+
+See [LICENSE](LICENSE).
+
+---
+
+# CampusSahayak — source-cited campus assistant
+
+CampusSahayak is now integrated into the authenticated College Hub workspace. Use the floating **CampusSahayak** button on any signed-in page, or open **CampusSahayak AI** from the sidebar.
+
+## Included in this build
+
+- English, Hindi and Hinglish chat language selection, with automatic language detection.
+- Department-isolated retrieval: students can search only knowledge documents uploaded for their own department.
+- PDF, DOCX and TXT upload, extraction, chunking and re-indexing by department staff.
+- Optional vector embeddings through the configured provider's `/embeddings` endpoint. If no embeddings model is configured, retrieval falls back to conservative keyword matching.
+- A local JSON-backed chunk/vector store inside the private `data/college-hub.json` database. This keeps the contest project dependency-light; it is not a managed production vector database.
+- Grounded text generation through the OpenAI Responses API by default. Compatible services exposing Chat Completions can be selected through `AI_API_MODE=chat-completions`.
+- Every retrieved answer displays the source document, page label and a highlighted excerpt. PDFs carry extracted page numbers. DOCX pagination is layout-dependent, and TXT files have no page numbering; the UI states that rather than inventing page numbers.
+- Exact abstention text when no relevant evidence is retrieved: `I cannot verify this from official college sources.`
+- Emergency detection for fire, medical, security, harassment, mental-health and lost-ID queries. Emergency responses bypass the AI model and use conservative safety instructions plus contacts configured by department staff.
+- Department staff can configure emergency, security, warden, medical and counselling contacts, a Google Maps link, a safety note and short critical offline instructions.
+- Voice input (browser Speech Recognition) and answer read-aloud (browser Speech Synthesis), when supported by the browser.
+- Offline emergency pack: last-saved department contacts, map URL and approved critical offline notes are cached in that browser's local storage. A saved-pack viewer is available from the sign-in screen even if the server session cannot reconnect. The app shell is precached by the service worker. AI chat and document search require an internet connection; Google Maps content itself may also need a connection.
+- Basic department analytics: total queries, unanswered questions, topic counts and emergency alert counts.
+
+## 1. Start the app
+
+Node.js 18 or newer is required.
+
+```bash
+npm run seed-demo
+npm start
+```
+
+Open `http://localhost:8080`.
+
+For the pre-existing demo accounts, run `npm run seed-demo` first. The shared demo password is `CollegeHub-Demo-2026!`; never use it in a real deployment.
+
+## 2. Configure the AI API key
+
+1. Copy `.env.example` to `.env`.
+2. Put your provider's secret key in `AI_API_KEY`.
+3. Set `AI_CHAT_MODEL` to a text-generation model that your provider account can use.
+4. Optionally set `AI_EMBEDDING_MODEL` to an embedding model supported by the same provider.
+5. Keep `.env` private. It is ignored by Git and the static server does not serve server-side files.
+6. Restart `npm start` after changing `.env`.
+
+Example configuration keys:
+
+```env
+AI_BASE_URL=https://api.openai.com/v1
+AI_API_KEY=your_secret_key
+AI_CHAT_MODEL=your_supported_text_model
+AI_API_MODE=responses
+AI_EMBEDDING_MODEL=your_supported_embedding_model
+```
+
+The default `AI_API_MODE=responses` uses `POST /responses` with the model, instructions and retrieved document excerpts. For a third-party provider that supports an OpenAI-style Chat Completions endpoint instead, use `AI_API_MODE=chat-completions`. Embeddings are requested from `POST /embeddings` when `AI_EMBEDDING_MODEL` is set. API keys are used only by the Node.js server; they are never sent to the browser.
+
+OpenAI's current developer quickstart uses the Responses API for new text-generation requests: <https://platform.openai.com/docs/overview>. The older Assistants API is not used by this project.
+
+**Billing note:** Model API calls may be billable under your provider account. Uploading and keyword-only searching can be tested without configuring an AI key; the assistant will show retrieved official excerpts rather than pretending it generated an AI summary.
+
+## 3. PDF extraction requirement
+
+PDF files are converted to page-separated text using Poppler's `pdftotext` command. Install Poppler and ensure `pdftotext` is available on `PATH`:
+
+- Windows: install a Poppler build and add its `bin` folder to PATH.
+- macOS: `brew install poppler`.
+- Debian / Ubuntu: `sudo apt install poppler-utils`.
+
+DOCX extraction is handled by the built-in ZIP/XML reader. TXT files are read as UTF-8. Scanned/image-only PDFs do not contain selectable text and are rejected with a clear message; they need OCR before upload. The app does not run OCR automatically.
+
+## 4. Upload official documents
+
+1. Sign in using your **Department login** for the department that owns the document.
+2. Open **CampusSahayak AI** in the sidebar.
+3. Upload a college-approved PDF, DOCX or TXT file (up to 8 MB).
+4. Wait for the indexing status to finish.
+5. Test a question that is explicitly answered in the uploaded document.
+6. Check the document name, page label and excerpt shown under the answer.
+7. Use **Replace** to upload a revised version of a document; it is re-indexed automatically. Use **Delete** to remove it from retrieval.
+
+The current assistant searches only the signed-in department's document set. An AIML student cannot retrieve CSE documents, and vice versa. Department staff accounts manage documents and contacts for their own department; this build does not include a separate cross-college super-admin account.
+
+## 5. Configure emergency contacts and offline information
+
+In **CampusSahayak AI → Manage CampusSahayak**, a department staff account can enter the official details provided by the college: emergency desk, campus security, hostel warden, medical room, counselling support, a Google Maps campus/location URL, a campus-approved safety note and short critical offline rules/instructions.
+
+Do not guess or invent campus phone numbers. Empty fields intentionally display as not configured. Contact updates are copied to the current signed-in browser's offline pack. For offline emergency use, the student must have opened CampusSahayak online at least once on that device after the latest contacts were saved. If the user reloads while offline or is signed out, use **Open saved emergency pack** on the sign-in screen and choose the department. Offline mode provides cached contacts and critical offline notes; it cannot query the AI or fetch live map tiles.
+
+## 6. Voice support and accessibility
+
+Voice input depends on the browser's Speech Recognition implementation and may not be available in every browser or environment. Text-to-speech uses the browser's speech synthesis engine. Use HTTPS in a hosted environment (or localhost while developing), and allow microphone permission when prompted by the browser.
+
+## 7. Tests
+
+```bash
+npm test
+```
+
+The suite covers login roles, department boundaries, text indexing, source citations, abstention when evidence is missing, emergency routing, contact permissions and document deletion.
+
+## 8. Important production limitations
+
+This is a contest/demo minimum version, not yet a production campus emergency platform:
+
+- The database is a JSON file. Use a managed database and durable file/object storage before multi-server or institutional use.
+- Embedding vectors are stored in the JSON database. For a larger knowledge base, migrate to a dedicated vector database such as PostgreSQL with pgvector, and re-index all documents.
+- Department staff are the department-level admins. A separately governed global admin / audit workflow is not included.
+- Emergency contacts and instructions must be verified by the college before use. The assistant does not contact emergency responders automatically.
+- Emergency keyword detection is rule-based and cannot identify every emergency. It must not be the only way a student can request help.
+- AI output can still be wrong even with retrieval. Keep the citations visible and ask college staff to verify critical information.
+- Review data retention and privacy requirements before uploading student records or confidential documents. Upload only approved public or internal guidance, not personal student records.

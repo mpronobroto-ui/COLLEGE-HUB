@@ -1,7 +1,0 @@
-websockets>=13.0
-psutil>=6.0.0
-pyautogui>=0.9.54
-pygetwindow>=0.0.9; platform_system == "Windows"
-Pillow>=10.0.0
-
-aiortc==1.17.2

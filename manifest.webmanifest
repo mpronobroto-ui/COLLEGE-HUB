@@ -1,0 +1,13 @@
+{
+  "name": "College Hub — College Portal",
+  "short_name": "College Hub",
+  "description": "Department-separated semester dates, study resources, CA papers and college updates.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#101b36",
+  "icons": [
+    { "src": "college-hub.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

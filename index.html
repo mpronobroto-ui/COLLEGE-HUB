@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#101b36" />
+<link rel="manifest" href="./manifest.webmanifest" />
+<link rel="icon" href="./college-hub.svg" type="image/svg+xml" />
+<meta name="description" content="College Hub keeps semester dates, study resources, CA previous papers and transparent topic insights organised in one department-separated college portal." />
+<title>College Hub — Your campus, organised</title>
+<link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+<section class="auth-screen" id="authScreen" aria-label="College Hub sign in">
+  <div class="auth-shell">
+    <div class="auth-brand"><div class="brand-mark">C</div><div><div class="brand-name">College Hub</div><div class="brand-sub">One campus. Separate department spaces.</div></div></div>
+    <div class="auth-intro"><div class="eyebrow">CAMPUS ACADEMIC PORTAL</div><h1>Your college, organised.</h1><p>Sign in to access semester dates, notes, CA papers, topic insights and verified department announcements.</p></div>
+    <div class="auth-card">
+      <div class="portal-tabs" role="tablist" aria-label="Choose your login">
+        <button type="button" class="portal-tab active" data-portal="student" role="tab" aria-selected="true">Student login</button>
+        <button type="button" class="portal-tab" data-portal="department" role="tab" aria-selected="false">Department login</button>
+      </div>
+      <form id="loginForm" class="auth-form">
+        <div class="auth-card-title" id="loginTitle">Student workspace</div>
+        <p class="auth-card-sub" id="loginSub">Sign in with your department-issued student account.</p>
+        <label class="auth-label" for="loginEmail">Email address</label>
+        <input class="field auth-input" id="loginEmail" name="email" type="email" autocomplete="username" required placeholder="name@college.edu" />
+        <div id="departmentLoginField">
+          <label class="auth-label" for="loginDepartment">Choose your department</label>
+          <select class="field auth-input" id="loginDepartment" name="department" required></select>
+        </div>
+        <label class="auth-label" for="loginPassword">Password</label>
+        <input class="field auth-input" id="loginPassword" name="password" type="password" autocomplete="current-password" required minlength="10" placeholder="At least 10 characters" />
+        <div class="auth-error" id="loginError" role="alert"></div>
+        <button class="btn auth-submit" type="submit" id="loginSubmit">Sign in as student</button>
+        <div class="auth-switch-note">Need an account? Contact your department office to have a student or staff login created.</div>
+      </form>
+      <div class="auth-footnote"><span>🔒</span> Separate student and department permissions. Student and department accounts are issued by an authorised administrator.</div>
+    </div>
+    <section class="offline-pack-entry" aria-labelledby="offlinePackHeading">
+      <div class="offline-pack-entry-head"><span aria-hidden="true">🆘</span><div><strong id="offlinePackHeading">Emergency information</strong><small>Open the last campus contacts and critical instructions saved on this device.</small></div></div>
+      <button class="btn secondary" type="button" id="openOfflinePack">Open saved emergency pack</button>
+      <div class="offline-pack-viewer" id="offlineEmergencyViewer" hidden>
+        <div class="offline-pack-toolbar"><label for="offlineEmergencyDepartment">Department</label><select class="field" id="offlineEmergencyDepartment">
+          <option value="AIML">CSE (AI & ML)</option><option value="CSE">CSE</option><option value="IT">IT</option><option value="ECE">ECE</option><option value="EE">EE</option><option value="EEE">EEE</option><option value="ME">Mechanical</option><option value="CE">Civil</option><option value="BSH">Basic Science & Humanities</option><option value="OTHER">Other</option>
+        </select><button type="button" class="text-link" id="closeOfflinePack">Close</button></div>
+        <div id="offlineEmergencyContent" aria-live="polite"><p>Select your department to view its saved emergency information.</p></div>
+      </div>
+    </section>
+    <div class="auth-disclaimer">College Hub is a project prototype. Use authorised college accounts and verify official notices with your institution.</div>
+  </div>
+</section>
+<div class="app" id="appShell" style="display:none">
+<aside class="sidebar" id="sidebar">
+  <div class="brand"><div class="brand-mark">C</div><div><div class="brand-name">College Hub</div><div class="brand-sub">Your campus, organised</div></div></div>
+  <div><div class="nav-label" id="navLabel">Workspace</div><nav class="nav" id="nav">
+    <button class="active" data-page="dashboard"><span class="nav-icon">⌂</span>Dashboard</button>
+    <button data-page="calendar"><span class="nav-icon">▦</span>Semester calendar</button>
+    <button data-page="notes"><span class="nav-icon">▤</span>Notes & materials</button>
+    <button data-page="papers"><span class="nav-icon">▧</span>CA previous papers</button>
+    <button data-page="insights"><span class="nav-icon">▥</span>Suggestion insights</button>
+    <button data-page="updates"><span class="nav-icon">◉</span>College updates</button>
+    <button data-page="sahayak"><span class="nav-icon">✦</span>CampusSahayak AI</button>
+  </nav></div>
+  <div class="side-bottom"><div class="semester-chip"><small id="spaceLabel">MY ACADEMIC SPACE</small><strong id="sideCourse">B.Tech · CSE (AIML)</strong><small id="sideSemester">Semester 1 · 2026–27</small><br><button data-page="settings">Edit profile & data →</button></div></div>
+</aside>
+<main class="main">
+<header class="topbar"><div style="display:flex;align-items:center;gap:10px"><button class="mobile-menu" id="mobileMenu" aria-label="Open menu">☰</button><div class="crumb">College Hub <span style="color:#c2c9d7">/</span> <strong id="crumb">Dashboard</strong></div></div><div class="top-actions"><div class="search-wrap"><span>⌕</span><input class="search" id="globalSearch" placeholder="Search notes, papers, updates…" /></div><div class="top-user"><div><strong id="topUserName">Student</strong><small id="topUserRole">Student</small></div><button class="btn secondary small" id="logoutBtn" type="button">Sign out</button><div class="avatar" id="avatar">S</div></div></div></header>
+<div class="content">
+<section class="section active" id="page-dashboard">
+ <div class="page-head"><div><div class="eyebrow">STUDENT WORKSPACE</div><h1 id="welcomeTitle">Your semester, in one place.</h1><p class="subhead" id="welcomeSub">Keep your academic life organised and stay ahead.</p></div><button class="btn" data-action="quick-add">＋ Quick add</button></div>
+ <div class="demo-banner"><span>✦</span><span><b>Demo workspace:</b> Sample subjects and study topics are included to show how the app works. Replace them with verified college information. Nothing here is an official college notice.</span></div>
+ <div class="grid stats">
+  <div class="stat"><div><div class="stat-label">Semester events</div><div class="stat-value" id="statEvents">0</div><div class="stat-note">Dates saved in your calendar</div></div><div class="stat-icon soft-blue">▦</div></div>
+  <div class="stat"><div><div class="stat-label">Study resources</div><div class="stat-value" id="statResources">0</div><div class="stat-note">Notes, PDFs and links</div></div><div class="stat-icon soft-teal">▤</div></div>
+  <div class="stat"><div><div class="stat-label">Previous CA papers</div><div class="stat-value" id="statPapers">0</div><div class="stat-note">Papers in your library</div></div><div class="stat-icon soft-amber">▧</div></div>
+  <div class="stat"><div><div class="stat-label">College updates</div><div class="stat-value" id="statUpdates">0</div><div class="stat-note">Notices and announcements</div></div><div class="stat-icon soft-rose">◉</div></div>
+ </div>
+ <div class="grid two-col">
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">Upcoming semester dates</div><div class="panel-sub">Your important academic dates</div></div><button class="text-link" data-page="calendar">View calendar →</button></div><div class="event-list" id="dashboardEvents"></div></div>
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">Recently added resources</div><div class="panel-sub">Pick up where you left off</div></div><button class="text-link" data-page="notes">View all →</button></div><div id="recentResources"></div></div>
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">Suggestion match overview</div><div class="panel-sub">Keyword overlap with saved CA papers</div></div><button class="text-link" data-page="insights">Explore →</button></div><div class="chart" id="dashboardChart"></div><div class="panel-sub" style="margin-top:10px">A study aid based on your saved data, not a guarantee of exam questions.</div></div>
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">Latest college updates</div><div class="panel-sub">Announcements you have saved</div></div><button class="text-link" data-page="updates">All updates →</button></div><div id="dashboardUpdates"></div></div>
+ </div>
+</section>
+<section class="section" id="page-calendar">
+ <div class="page-head"><div><div class="eyebrow">PLAN AHEAD</div><h1>Semester calendar</h1><p class="subhead">Track CA exams, assignment deadlines, holidays and semester milestones.</p></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn secondary" id="exportCalendarBtn">↓ Export .ics</button><button class="btn" data-action="add-event">＋ Add date</button></div></div>
+ <div class="demo-banner"><span>ⓘ</span><span>Enter dates from your official college timetable or notice board. The app does not fetch or verify dates automatically.</span></div>
+ <div class="toolbar"><select class="field" id="eventFilter"><option value="all">All event types</option><option>CA exam</option><option>Assignment</option><option>Semester exam</option><option>Holiday</option><option>Class / timetable</option><option>Result / registration</option><option>Deadline</option><option>Other</option></select><input class="field" id="eventSearch" placeholder="Search dates…" /></div>
+ <div class="table-wrap"><table class="data-table"><thead><tr><th>Date</th><th>Event</th><th>Type</th><th>Subject / details</th><th>Actions</th></tr></thead><tbody id="eventsTable"></tbody></table></div>
+</section>
+<section class="section" id="page-notes">
+ <div class="page-head"><div><div class="eyebrow">YOUR STUDY LIBRARY</div><h1>Notes & materials</h1><p class="subhead">Keep class notes, handouts, syllabus files and useful links together.</p></div><button class="btn" data-action="add-resource">＋ Add resource</button></div>
+ <div class="toolbar"><input class="field" id="notesSearch" placeholder="Search notes and materials…" /><select class="field" id="notesSubject"><option value="all">All subjects</option></select></div>
+ <div class="grid card-grid" id="notesGrid"></div>
+</section>
+<section class="section" id="page-papers">
+ <div class="page-head"><div><div class="eyebrow">PRACTICE & REVISE</div><h1>CA previous papers</h1><p class="subhead">Store previous class assessment papers and organise them by subject.</p></div><button class="btn" data-action="add-paper">＋ Add CA paper</button></div>
+ <div class="toolbar"><input class="field" id="papersSearch" placeholder="Search papers, topics…" /><select class="field" id="papersSubject"><option value="all">All subjects</option></select></div>
+ <div class="grid card-grid" id="papersGrid"></div>
+</section>
+<section class="section" id="page-insights">
+ <div class="page-head"><div><div class="eyebrow">STUDY SMARTER</div><h1>Suggestion insights</h1><p class="subhead">Compare your suggested topics with topics found in saved CA papers.</p></div><button class="btn" data-action="add-suggestion">＋ Add suggestion</button></div>
+ <div class="demo-banner"><span>ⓘ</span><span>Match scores show keyword overlap only. They are not AI predictions, official suggestions, or a promise that a topic will appear in an exam.</span></div>
+ <div class="grid two-col"><div class="panel"><div class="panel-head"><div><div class="panel-title">Topic match graph</div><div class="panel-sub">Percentage of suggestion keywords found in your saved CA paper records</div></div></div><div class="chart" id="insightsChart"></div><div class="panel-sub" style="margin-top:12px">Add more CA paper records and suggestions to make this chart more useful.</div></div><div class="panel"><div class="panel-head"><div><div class="panel-title">How matching works</div><div class="panel-sub">A transparent, simple comparison</div></div></div><ol style="margin:0;padding-left:18px;color:#67738d;font-size:12px;line-height:2"><li>Each suggestion has a topic and keywords.</li><li>The app checks those words against titles, descriptions and tags of your saved CA papers.</li><li>The match percentage is the share of suggestion keywords found in those records.</li><li>Use the result to guide revision, not to skip other syllabus topics.</li></ol></div></div>
+ <div class="grid two-col" style="margin-top:18px"><div class="panel"><div class="panel-head"><div><div class="panel-title">Frequently tagged topics</div><div class="panel-sub">Distinct CA paper records containing each topic</div></div></div><div id="topicFrequency"></div></div><div class="panel"><div class="panel-head"><div><div class="panel-title">Reading the match score</div><div class="panel-sub">A transparent study-priority indicator</div></div></div><p class="panel-sub" style="font-size:12px;line-height:1.8">The score combines keyword coverage (70%) and the share of relevant saved papers containing at least one matching term (30%). Each result shows matching paper records and covered / missing terms. It is based only on titles, descriptions and tags you enter. It does not read text inside PDFs automatically and it cannot predict exam questions.</p></div></div>
+ <div style="margin-top:18px"><div class="panel-head"><div><div class="panel-title">Suggestion-by-suggestion evidence</div><div class="panel-sub">Sorted by the transparent match indicator</div></div></div><div id="matchList"></div></div>
+</section>
+<section class="section" id="page-updates">
+ <div class="page-head"><div><div class="eyebrow">STAY INFORMED</div><h1>College updates</h1><p class="subhead">Save notices, timetable changes, event announcements and reminders.</p></div><button class="btn" data-action="add-update">＋ Add update</button></div>
+ <div class="demo-banner"><span>ⓘ</span><span>Only updates you add appear here. Confirm important information with your college's official website, notice board or department.</span></div>
+ <div class="grid section-grid" id="updatesGrid"></div>
+</section>
+<section class="section" id="page-sahayak">
+ <div class="page-head"><div><div class="eyebrow">OFFICIAL CAMPUS KNOWLEDGE</div><h1>CampusSahayak</h1><p class="subhead">Ask about college information, get source-backed answers, and find configured emergency contacts.</p></div><button class="btn" type="button" id="openSahayakFromPage">✦ Ask CampusSahayak</button></div>
+ <div class="sahayak-trust-banner"><span class="sahayak-trust-icon">✓</span><div><b>Official-source answers only</b><p>CampusSahayak searches documents uploaded by your department. Answers show document citations. If evidence is missing, it says so rather than guessing.</p></div></div>
+ <div class="grid two-col sahayak-page-grid">
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">Knowledge library</div><div class="panel-sub">Official documents available to your department</div></div><span class="tag blue" id="sahayakDocCount">0 documents</span></div><div id="sahayakStudentDocs" class="sahayak-doc-list"><div class="empty"><b>No documents indexed yet</b>Department staff can upload approved PDFs, DOCX and TXT files.</div></div></div>
+  <div class="panel"><div class="panel-head"><div><div class="panel-title">Emergency contacts</div><div class="panel-sub">Only college-configured contacts are displayed</div></div><span class="tag amber" id="sahayakContactStatus">Not configured</span></div><div id="sahayakPublicContacts" class="sahayak-contact-list"><div class="empty"><b>Contacts not configured</b>Ask your department office to add verified contact details.</div></div><p class="sahayak-muted">For immediate danger, use your local emergency service. CampusSahayak does not replace emergency responders or professional care.</p></div>
+ </div>
+ <div id="sahayakAdminPanel" class="sahayak-admin-panel" hidden>
+  <div class="sahayak-admin-heading"><div><div class="eyebrow">DEPARTMENT ADMINISTRATION</div><h2>Manage CampusSahayak</h2><p>These settings apply only to your signed-in department.</p></div><span class="tag green">Department staff access</span></div>
+  <div class="grid two-col">
+   <div class="panel"><div class="panel-head"><div><div class="panel-title">Upload official documents</div><div class="panel-sub">PDF, DOCX and TXT · maximum 8 MB each</div></div></div>
+    <form id="sahayakUploadForm" class="sahayak-form"><label for="sahayakDocument">Choose a college-approved document</label><input class="field" id="sahayakDocument" type="file" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" required/><button class="btn" id="sahayakUploadButton" type="submit">Upload & index document</button><p class="sahayak-muted" id="sahayakUploadStatus" role="status">Text extraction and indexing happen on the server. Scanned PDFs need OCR before upload.</p></form>
+    <div class="sahayak-doc-admin-list" id="sahayakAdminDocs"></div>
+   </div>
+   <div class="panel"><div class="panel-head"><div><div class="panel-title">Verified emergency contacts</div><div class="panel-sub">Enter details supplied by your college. Do not guess numbers.</div></div></div>
+    <form id="sahayakContactsForm" class="sahayak-form">
+     <div class="sahayak-contact-fields">
+      <div class="form-field"><label for="contactEmergencyName">Emergency contact name / service</label><input class="field" id="contactEmergencyName" maxlength="100" placeholder="College emergency desk"/></div><div class="form-field"><label for="contactEmergencyPhone">Emergency phone</label><input class="field" id="contactEmergencyPhone" maxlength="40" inputmode="tel" placeholder="College-provided number"/></div>
+      <div class="form-field"><label for="contactSecurityName">Campus security</label><input class="field" id="contactSecurityName" maxlength="100" placeholder="Security office"/></div><div class="form-field"><label for="contactSecurityPhone">Security phone</label><input class="field" id="contactSecurityPhone" maxlength="40" inputmode="tel" placeholder="Phone number"/></div>
+      <div class="form-field"><label for="contactWardenName">Hostel warden</label><input class="field" id="contactWardenName" maxlength="100" placeholder="Hostel warden"/></div><div class="form-field"><label for="contactWardenPhone">Warden phone</label><input class="field" id="contactWardenPhone" maxlength="40" inputmode="tel" placeholder="Phone number"/></div>
+      <div class="form-field"><label for="contactMedicalName">Medical room / clinic</label><input class="field" id="contactMedicalName" maxlength="100" placeholder="Campus medical room"/></div><div class="form-field"><label for="contactMedicalPhone">Medical phone</label><input class="field" id="contactMedicalPhone" maxlength="40" inputmode="tel" placeholder="Phone number"/></div>
+      <div class="form-field"><label for="contactCounsellingName">Counselling support</label><input class="field" id="contactCounsellingName" maxlength="100" placeholder="Campus counselling service"/></div><div class="form-field"><label for="contactCounsellingPhone">Counselling phone</label><input class="field" id="contactCounsellingPhone" maxlength="40" inputmode="tel" placeholder="Phone number"/></div>
+      <div class="form-field full"><label for="contactMapUrl">Google Maps campus / medical location link</label><input class="field" id="contactMapUrl" type="url" placeholder="https://www.google.com/maps/..."/></div>
+      <div class="form-field full"><label for="contactSafetyNote">College-approved emergency instruction (optional)</label><textarea class="field" id="contactSafetyNote" maxlength="700" rows="3" placeholder="Verified campus-specific instructions"></textarea></div>
+      <div class="form-field full"><label for="contactOfflineRules">Critical offline rules / instructions (optional)</label><textarea class="field" id="contactOfflineRules" maxlength="1600" rows="4" placeholder="Paste a short, college-approved critical note for offline access"></textarea></div>
+     </div><button class="btn" type="submit" id="sahayakContactsSave">Save verified contacts</button><p class="sahayak-muted" id="sahayakContactsStatus" role="status"></p>
+    </form>
+   </div>
+  </div>
+  <div class="panel sahayak-analytics"><div class="panel-head"><div><div class="panel-title">Usage overview</div><div class="panel-sub">Department-level, basic question analytics</div></div><button class="btn secondary small" id="refreshSahayakAnalytics" type="button">Refresh</button></div><div class="sahayak-analytics-grid"><div><b id="sahayakQueryCount">0</b><span>Queries</span></div><div><b id="sahayakUnansweredCount">0</b><span>Unanswered</span></div><div><b id="sahayakEmergencyCount">0</b><span>Emergency alerts</span></div></div><div id="sahayakTopicCounts" class="sahayak-topic-counts"></div><div class="sahayak-unanswered" id="sahayakUnansweredList"></div></div>
+ </div>
+</section>
+<section class="section" id="page-settings">
+ <div class="page-head"><div><div class="eyebrow">PERSONALISE YOUR SPACE</div><h1>Account & data settings</h1><p class="subhead">View your access details and manage your department backup.</p></div></div>
+ <div class="grid settings-grid">
+  <div class="panel setting-card"><h3>Signed-in account</h3><p id="accountDetails">Your account information appears here.</p><div class="tag blue">Role-based access enabled</div></div>
+  <div class="panel setting-card"><h3>Department data</h3><p>Department staff publish shared semester dates, notes, CA papers, suggestions and notices. Students in this department can view the published information.</p><div class="tag green">Department-separated workspace</div></div>
+  <div class="panel setting-card"><h3>Backup & restore</h3><p>Department staff can export the current department records and attached files as a JSON backup. Keep backups private and store them securely.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="exportBtn">↓ Export backup</button><label class="btn secondary" for="importFile">↑ Import backup</label><input class="hidden" type="file" id="importFile" accept="application/json" /></div></div>
+  <div class="panel setting-card"><h3>Privacy & access</h3><p>Student accounts are read-only. Department accounts can modify only their own department's shared records. Sign out when using a shared computer.</p><button class="btn secondary" id="settingsLogout" type="button">Sign out</button></div>
+ </div>
+</section>
+</div>
+</main>
+<button class="sahayak-launcher" id="sahayakLauncher" type="button" aria-label="Open CampusSahayak assistant" title="Ask CampusSahayak"><span aria-hidden="true">✦</span><span>CampusSahayak</span></button>
+<aside class="sahayak-chat-panel" id="sahayakChatPanel" aria-label="CampusSahayak assistant" aria-hidden="true" hidden>
+ <div class="sahayak-chat-header"><div class="sahayak-chat-brand"><div class="sahayak-chat-mark" aria-hidden="true">✦</div><div><strong>CampusSahayak</strong><small>Official college information assistant</small></div></div><div class="sahayak-chat-header-actions"><span class="sahayak-online-indicator" id="sahayakOnlineIndicator">Online</span><button type="button" id="sahayakClose" class="sahayak-close" aria-label="Close CampusSahayak">×</button></div></div>
+ <div class="sahayak-chat-toolbar"><label for="sahayakLanguage">Reply language</label><select id="sahayakLanguage" class="field"><option value="auto">Auto detect</option><option value="en">English</option><option value="hi">हिन्दी</option><option value="hinglish">Hinglish</option></select><span id="sahayakOfflineBadge" class="sahayak-offline-badge" hidden>Offline mode</span></div>
+ <div class="sahayak-chat-messages" id="sahayakMessages" role="log" aria-live="polite" aria-relevant="additions text"><div class="sahayak-welcome"><div class="sahayak-welcome-icon">✦</div><strong>Namaste! I’m CampusSahayak.</strong><p>Ask about college rules, academics, hostel, fees, scholarships, exams or campus facilities. I answer from your department’s uploaded official documents.</p></div></div>
+ <div class="sahayak-quick-prompts" id="sahayakQuickPrompts"><button type="button" data-sahayak-prompt="When is the next exam?">When is the next exam?</button><button type="button" data-sahayak-prompt="How do I apply for hostel leave?">Hostel leave process</button><button type="button" data-sahayak-prompt="What documents are needed for scholarship?">Scholarship documents</button><button type="button" class="sahayak-prompt-emergency" data-sahayak-prompt="I need medical help urgently.">I need medical help urgently</button></div>
+ <form id="sahayakChatForm" class="sahayak-compose"><label class="sr-only" for="sahayakQuestion">Ask a college question</label><textarea id="sahayakQuestion" rows="2" maxlength="1200" placeholder="Ask your college question…" required></textarea><div class="sahayak-compose-actions"><div><button type="button" id="sahayakMic" class="sahayak-icon-button" aria-label="Use voice input" title="Voice input">🎙</button><button type="button" id="sahayakSpeakLast" class="sahayak-icon-button" aria-label="Read last answer aloud" title="Read answer aloud">🔊</button></div><button class="btn" id="sahayakSend" type="submit">Send ↑</button></div></form>
+ <div class="sahayak-chat-disclaimer">Official documents only · Not an emergency service · Verify critical information with college staff</div>
+</aside>
+</div>
+<div class="modal-backdrop" id="modalBackdrop"><div class="modal"><div style="display:flex;justify-content:space-between;gap:10px;align-items:start"><div><h2 id="modalTitle">Add item</h2><p id="modalDesc">Save information to your workspace.</p></div><button class="text-link" id="modalClose" aria-label="Close">✕</button></div><form id="itemForm"><div class="form-grid" id="formFields"></div><div class="modal-actions"><button class="btn secondary" type="button" id="cancelModal">Cancel</button><button class="btn" type="submit" id="saveModal">Save</button></div></form></div></div>
+<div class="toast" id="toast"></div>
+<script src="./matcher.js" defer></script>
+<script src="./calendar.js" defer></script>
+<script src="./offline-emergency.js" defer></script>
+<script src="./auth.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+DEMO FIXTURE — NOT AN OFFICIAL COLLEGE RULE
+
+This file exists only to demonstrate CampusSahayak source retrieval. Do not present it as your institution policy. Replace it with a verified document issued by your college.
+
+Example leave process: A student submits a hostel leave application to the hostel warden. The application includes the requested departure date, expected return date, student ID and guardian contact information. The warden reviews the request and communicates approval or rejection through the department-approved process.
