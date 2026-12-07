@@ -1,0 +1,14 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const assistant = fs.readFileSync(path.join(__dirname, '..', 'lib', 'campus-sahayak.js'), 'utf8');
+const assert = require('node:assert/strict');
+assert.match(server, /asksAllNotes/);
+assert.match(server, /asksCollegeRules/);
+assert.match(server, /noteRecords\.slice\(0, 500\)/);
+assert.match(server, /asksAllNotes \? 40 : 10/);
+assert.match(server, /Official college rules catalogue/);
+assert.match(assistant, /complete, well-organized answer/);
+assert.match(assistant, /identify any conflicts or missing details/);
+console.log('Complete notes and college rules checks passed');

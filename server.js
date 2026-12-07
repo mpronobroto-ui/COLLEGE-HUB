@@ -14,7 +14,7 @@ const {
 const { isRemoteStorageEnabled, uploadStoredObject, downloadStoredObject, deleteStoredObject } = require('./lib/storage');
 const { hashPassword, verifyPassword, publicUser, canAccessDepartment } = require('./lib/security');
 const {
-  NOT_VERIFIED, indexDocument, rankChunks, detectLanguage, detectUrgency,
+  NOT_VERIFIED, indexDocument, extractDocument, makeChunks, rankChunks, detectLanguage, detectUrgency,
   emergencyMessage, toSafeContact, excerptFor, generateGroundedAnswer
 } = require('./lib/campus-sahayak');
 
@@ -782,9 +782,12 @@ async function handleApi(req, res, url) {
         });
       }
       const docs = db.knowledgeDocuments.filter(doc => doc.department === department);
+      const lowerQuestion = question.toLowerCase();
+      const asksAllNotes = /\b(all|every|list|show|what|which)\b.{0,45}\b(notes?|materials?|handouts?|study materials?)\b|\b(notes?|materials?)\b.{0,45}\b(all|available|uploaded|do we have)\b/i.test(question);
+      const asksCollegeRules = /\b(all )?(college|campus|department|hostel|student|academic|exam|attendance|library|fee|discipline)?\s*(rules?|regulations?|polic(y|ies)|code of conduct|guidelines|dress code|leave rules?)\b|\bwhat am i allowed\b|\bwhat are the rules\b/i.test(question);
       const flatChunks = docs.flatMap(doc => (doc.chunks || []).map(chunk => ({ ...chunk, documentId: doc.id, documentName: doc.name, pageMode: doc.pageMode })));
-      const ranked = await rankChunks(question, flatChunks, 5);
-      const sources = ranked.slice(0, 3).map((item, index) => ({
+      const ranked = await rankChunks(question, flatChunks, asksCollegeRules ? 12 : 7);
+      const sources = ranked.slice(0, asksCollegeRules ? 8 : 4).map((item, index) => ({
         id: `S${index + 1}`,
         documentId: item.chunk.documentId,
         documentName: item.chunk.documentName,
@@ -795,10 +798,72 @@ async function handleApi(req, res, url) {
         score: Number(item.score.toFixed(3))
       }));
 
+      // Also search the files published in Notes & materials. These are stored
+      // separately from CampusSahayak knowledge documents and were previously invisible to chat.
+      const departmentData = db.departments?.[department] || {};
+      const noteRecords = Array.isArray(departmentData.resources) ? departmentData.resources : [];
+      const noteFiles = [];
+      for (const note of noteRecords.slice(0, 500)) {
+        const file = note.fileId ? db.files.find(item => item.id === note.fileId && item.department === department) : null;
+        const metadataText = [
+          `Notes & materials record: ${note.title || note.fileName || 'Untitled note'}`,
+          `Subject: ${note.subject || 'Not specified'}`,
+          `Description: ${note.description || note.details || 'None'}`,
+          `Keywords: ${note.tags || note.keywords || 'None'}`,
+          `Uploaded date: ${note.date || 'Not specified'}`,
+          `Resource type: ${note.type || 'Not specified'}`
+        ].join('\n');
+        if (!file) {
+          if (metadataText.length > 50) noteFiles.push({ note, text: metadataText, page: null, pageMode: 'not-applicable' });
+          continue;
+        }
+        try {
+          const bytes = file.storagePath
+            ? await downloadStoredObject(file.storagePath)
+            : fs.readFileSync(path.join(FILES_DIR, file.id + (file.extension || '')));
+          const extracted = await extractDocument(bytes, file.name || note.fileName || note.title || 'note', file.type || 'application/octet-stream');
+          const chunks = makeChunks(extracted.pages);
+          for (const chunk of chunks) {
+            noteFiles.push({ note, text: `${metadataText}\n\n${chunk.text}`, page: chunk.page, pageMode: extracted.pageMode });
+          }
+        } catch (error) {
+          console.warn('[CampusSahayak] Could not read Notes & materials file:', file.name, error.message);
+          // Keep searchable title/subject/description even if the attachment is not text-extractable.
+          noteFiles.push({ note, text: metadataText, page: null, pageMode: 'not-applicable' });
+        }
+      }
+      const rankedNotes = await rankChunks(question, noteFiles.map((item, index) => ({
+        id: `note-${index}`, text: item.text, page: item.page, pageMode: item.pageMode,
+        documentId: item.note.id || null,
+        documentName: item.note.title || item.note.fileName || 'Department note'
+      })), asksAllNotes ? 40 : 10);
+      // For an explicit catalogue request, include every note's saved metadata even if its
+      // wording does not match the question. File text is still limited to relevant chunks.
+      if (asksAllNotes) {
+        const included = new Set(rankedNotes.map(item => item.chunk.documentId));
+        for (const note of noteRecords) {
+          if (included.has(note.id)) continue;
+          const metadata = `Notes & materials record: ${note.title || note.fileName || 'Untitled note'}\nSubject: ${note.subject || 'Not specified'}\nDescription: ${note.description || note.details || 'None'}\nKeywords: ${note.tags || note.keywords || 'None'}\nUploaded date: ${note.date || 'Not specified'}`;
+          noteFiles.push({ note, text: metadata, page: null, pageMode: 'not-applicable' });
+          rankedNotes.push({ chunk: { documentId: note.id || null, documentName: note.title || note.fileName || 'Department note', page: null, text: metadata }, score: 0.01 });
+        }
+      }
+      for (const item of rankedNotes) {
+        if (!asksAllNotes && item.score <= 0) continue;
+        const chunk = item.chunk;
+        sources.push({
+          id: `S${sources.length + 1}`, documentId: chunk.documentId,
+          documentName: `Notes & materials: ${chunk.documentName}`,
+          page: chunk.page,
+          pageLabel: chunk.page ? `Page ${chunk.page}` : 'Department notes record',
+          excerpt: excerptFor(question, chunk.text), fullText: chunk.text,
+          score: Number(item.score.toFixed(3))
+        });
+      }
+
       // CA suggestions and previous papers are stored in the department workspace,
       // separately from the document-search index. Include them for CA-related questions.
       const caQuestion = /\b(ca|class assessment|continuous assessment|internal assessment|suggestions?|important topics?|previous papers?|question papers?)\b/i.test(question);
-      const departmentData = db.departments?.[department] || {};
       const caSuggestions = Array.isArray(departmentData.suggestions) ? departmentData.suggestions : [];
       const caPapers = Array.isArray(departmentData.papers) ? departmentData.papers : [];
       if (caQuestion && caSuggestions.length) {
@@ -825,6 +890,12 @@ async function handleApi(req, res, url) {
           page: null, pageLabel: 'Department workspace records',
           excerpt: structuredLines.slice(0, 500), fullText: structuredLines, score: 1
         });
+      }
+      if (!sources.length && asksAllNotes && noteRecords.length === 0) {
+        sources.push({ id: 'S1', documentId: null, documentName: 'Department Notes & materials catalogue', page: null, pageLabel: 'Department workspace records', excerpt: 'No Notes & materials records are currently uploaded for this department.', fullText: 'No Notes & materials records are currently uploaded for this department.', score: 1 });
+      }
+      if (!sources.length && asksCollegeRules && docs.length === 0) {
+        sources.push({ id: 'S1', documentId: null, documentName: 'Official college rules catalogue', page: null, pageLabel: 'Department knowledge base', excerpt: 'No official college rules documents are currently indexed for this department.', fullText: 'No official college rules documents are currently indexed for this department.', score: 1 });
       }
       if (!sources.length) {
         recordCampusQuery(db, department, { unanswered: true, question, topic: classifyTopic(question) });

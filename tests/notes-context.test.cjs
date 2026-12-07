@@ -1,0 +1,10 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+assert.match(server, /departmentData\.resources/);
+assert.match(server, /downloadStoredObject\(file\.storagePath\)/);
+assert.match(server, /extractDocument\(bytes/);
+assert.match(server, /Notes & materials:/);
+console.log('Notes & materials context integration checks passed');

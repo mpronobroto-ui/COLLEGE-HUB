@@ -28,3 +28,6 @@ IMPORTANT
 - Demo accounts are for testing only. Use verified institution-managed accounts for real students and staff.
 - Never put .env files, passwords or Supabase secret keys in GitHub or browser code.
 - If you do not want demo accounts on a deployed instance, remove `npm run seed-demo` from the Render build command and provision actual accounts using the admin scripts from a trusted computer connected to Supabase.
+
+
+Version 5.3.4: CampusSahayak can catalogue all Notes & materials records on explicit requests, search more note sections, and retrieve more official policy/rule excerpts. It gives structured, source-cited answers and identifies missing policy details rather than inventing them. Scanned/image-only PDFs still require OCR.
