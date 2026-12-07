@@ -44,25 +44,21 @@ test('students are read-only and department accounts are isolated', async t => {
   const base = `http://127.0.0.1:${server.address().port}`;
   const db = loadDatabase();
   db.users.push({
-    id: crypto.randomUUID(), name: 'AIML Department', username: 'aiml.staff',
+    id: crypto.randomUUID(), name: 'AIML Department', email: 'aiml.staff@test.invalid',
     passwordHash: hashPassword('Secure-Test-Password!'), role: 'department', department: 'AIML', semester: ''
   });
   saveDatabase(db);
 
   const setupDb = loadDatabase();
   setupDb.users.push({
-    id: crypto.randomUUID(), name: 'Test Student', username: 'student',
+    id: crypto.randomUUID(), name: 'Test Student', email: 'student@test.invalid',
     passwordHash: hashPassword('Student-Test-Password!'), role: 'student', department: 'AIML', semester: 'Semester 1'
   });
   saveDatabase(setupDb);
   const studentLogin = await jsonRequest(base, '/api/auth/login', {
-    method: 'POST', body: { collegeCode: 'DEFAULT', username: 'student', password: 'Student-Test-Password!', portal: 'student' }
+    method: 'POST', body: { email: 'student@test.invalid', password: 'Student-Test-Password!', portal: 'student', department: 'AIML' }
   });
   assert.equal(studentLogin.response.status, 200);
-  const emailOnlyLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { collegeCode: 'DEFAULT', email: 'student@test.invalid', password: 'Student-Test-Password!', portal: 'student' } });
-  assert.equal(emailOnlyLogin.response.status, 401, 'the email field must not be accepted as a login identifier');
-  const emailAddressAsLoginId = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { collegeCode: 'DEFAULT', username: 'student@test.invalid', password: 'Student-Test-Password!', portal: 'student' } });
-  assert.equal(emailAddressAsLoginId.response.status, 401, 'email-shaped values must be rejected as Login IDs');
   const studentCookie = cookieFrom(studentLogin.response);
   const studentData = await jsonRequest(base, '/api/data', { cookie: studentCookie });
   assert.equal(studentData.response.status, 200);
@@ -81,13 +77,10 @@ test('students are read-only and department accounts are isolated', async t => {
 
   const staffLogin = await jsonRequest(base, '/api/auth/login', {
     method: 'POST',
-    body: { collegeCode: 'DEFAULT', username: 'aiml.staff', password: 'Secure-Test-Password!', portal: 'department' }
+    body: { email: 'aiml.staff@test.invalid', password: 'Secure-Test-Password!', portal: 'department', department: 'AIML' }
   });
   assert.equal(staffLogin.response.status, 200);
-  assert.equal(staffLogin.data.requiresScope, true);
   const staffCookie = cookieFrom(staffLogin.response);
-  const staffScope = await jsonRequest(base, '/api/auth/select-scope', { method: 'POST', cookie: staffCookie, body: { scopeId: staffLogin.data.scopes[0].id } });
-  assert.equal(staffScope.response.status, 200);
   const saved = await jsonRequest(base, '/api/data', {
     method: 'PUT', cookie: staffCookie,
     body: { data: { events: [{ id: 'event-1', title: 'AIML CA date', date: '2026-12-20' }], resources: [], papers: [], suggestions: [], updates: [] } }
@@ -105,21 +98,23 @@ test('students are read-only and department accounts are isolated', async t => {
 
   const cseDb = loadDatabase();
   cseDb.users.push({
-    id: crypto.randomUUID(), name: 'CSE Student', username: 'cse-student',
+    id: crypto.randomUUID(), name: 'CSE Student', email: 'cse-student@test.invalid',
     passwordHash: hashPassword('CSE-Student-Password!'), role: 'student', department: 'CSE', semester: 'Semester 1'
   });
   saveDatabase(cseDb);
   const cseLogin = await jsonRequest(base, '/api/auth/login', {
-    method: 'POST', body: { collegeCode: 'DEFAULT', username: 'cse-student', password: 'CSE-Student-Password!', portal: 'student' }
+    method: 'POST', body: { email: 'cse-student@test.invalid', password: 'CSE-Student-Password!', portal: 'student', department: 'CSE' }
   });
   const cseFileResponse = await fetch(base + '/api/files/' + upload.data.id, { headers: { Cookie: cookieFrom(cseLogin.response) } });
   assert.equal(cseFileResponse.status, 404);
 
   const refreshedStudent = await jsonRequest(base, '/api/data', { cookie: studentCookie });
   assert.equal(refreshedStudent.data.data.events[0].title, 'AIML CA date');
-  const wrongCollegeLogin = await jsonRequest(base, '/api/auth/login', {
+  const wrongDepartmentLogin = await jsonRequest(base, '/api/auth/login', {
     method: 'POST',
-    body: { collegeCode: 'OTHER', username: 'aiml.staff', password: 'Secure-Test-Password!', portal: 'department' }
+    body: { email: 'aiml.staff@test.invalid', password: 'Secure-Test-Password!', portal: 'department', department: 'CSE' }
   });
-  assert.equal(wrongCollegeLogin.response.status, 401);
+  assert.equal(wrongDepartmentLogin.response.status, 401);
+  const wrongStudentDepartment = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { email: 'student@test.invalid', password: 'Student-Test-Password!', portal: 'student', department: 'CSE' } });
+  assert.equal(wrongStudentDepartment.response.status, 401);
 });

@@ -1,7 +1,6 @@
 (() => {
 const currentUser=window.COLLEGE_HUB_USER;
 const canManage=currentUser?.role==='department';
-const isCollegeAdmin=currentUser?.accountType==='college_admin';
 const sample={profile:{college:'Your College',course:'',semester:'',year:'',student:''},events:[],resources:[],papers:[],suggestions:[],updates:[]};
 let data={profile:{college:'Your College',course:'',semester:'',year:'',student:''},events:[],resources:[],papers:[],suggestions:[],updates:[]};
 let activePage='dashboard';let modalMode='';let editingId=null;let currentFile=null;let saveQueue=Promise.resolve();
@@ -15,7 +14,7 @@ function suggestionsSorted(){return CollegeHubMatcher.rankSuggestions(data.sugge
 function chart(items,target){const el=$(target);if(!items.length){el.innerHTML='<div class="empty" style="width:100%;align-self:center">Add suggestions to see a match graph.</div>';return}el.innerHTML=items.slice(0,7).map(s=>`<div class="bar-wrap"><div class="bar" style="height:${Math.max(4,s.analysis.score)}%"><em>${s.analysis.score}%</em></div><div class="bar-label" title="${esc(s.topic)}">${esc(s.topic.length>13?s.topic.slice(0,12)+'…':s.topic)}</div></div>`).join('')}
 function empty(msg,title){return `<div class="empty"><b>${title||'Nothing here yet'}</b>${msg}</div>`}
 function card(r,type){const isPaper=type==='paper';const icon=isPaper?'PDF':'DOC';const tags=esc(r.tags||'No keywords added');const manageActions=canManage?`<button class="text-link" data-edit="${esc(r.id)}" data-type="${type}">Edit</button><button class="text-link" data-delete="${esc(r.id)}" data-type="${type}">Delete</button>`:'';return `<article class="resource-card"><div class="resource-top"><div class="file-icon">${icon}</div><span class="tag ${isPaper?'amber':'blue'}">${isPaper?'CA paper':'Study material'}</span></div><div><h3>${esc(r.title)}</h3><div class="resource-meta">${esc(r.subject)} · ${esc(isPaper?(r.ca||'Previous paper'):fmt(r.date))}</div></div><p>${esc(r.description||'No description provided.')}</p><div class="resource-meta">Keywords: ${tags}</div><div class="resource-foot"><span class="subject-pill">${esc(r.fileName|| (r.url?'Web link':'Details only'))}</span><div style="display:flex;gap:4px;flex-wrap:wrap"><button class="text-link" data-file="${esc(r.id)}" data-type="${type}">Open</button>${manageActions}</div></div></article>`}
-function renderStats(){$('#statEvents').textContent=data.events.length;$('#statResources').textContent=data.resources.length;$('#statPapers').textContent=data.papers.length;$('#statUpdates').textContent=data.updates.length;const deptNames={CSE:'Computer Science & Engineering',AIML:'CSE · AI & ML',IT:'Information Technology',ECE:'Electronics & Communication',EE:'Electrical Engineering',EEE:'Electrical & Electronics',ME:'Mechanical Engineering',CE:'Civil Engineering',BSH:'Basic Science & Humanities',OTHER:'Other'};const deptLabel=currentUser.departmentName||deptNames[currentUser.department]||currentUser.department;$('#sideCourse').textContent=currentUser.role==='student'?(currentUser.programme||deptLabel):deptLabel;$('#sideSemester').textContent=currentUser.role==='student'?`${currentUser.semester} · ${currentUser.department}`:`Teacher workspace · ${currentUser.section&&currentUser.section!=='*'?'Section '+currentUser.section:'assigned sections'}`;$('#spaceLabel').textContent=currentUser.role==='student'?'STUDENT ACADEMIC SPACE':'DEPARTMENT WORKSPACE';$('#navLabel').textContent=currentUser.role==='student'?'My department':'Manage department';$('#welcomeTitle').textContent=currentUser.role==='student'?`Welcome, ${currentUser.name}.`:`${deptLabel} Hub`;$('#welcomeSub').textContent=currentUser.role==='student'?`${currentUser.programme||deptLabel} · ${currentUser.department} · ${currentUser.semester} · ${data.profile.college}`:`Publish notes, CA papers, semester dates and announcements for ${deptLabel}.`;$('#avatar').textContent=(currentUser.name||'U').trim().charAt(0).toUpperCase();$('#topUserName').textContent=currentUser.name;$('#topUserRole').textContent=currentUser.role==='student'?`Student · ${currentUser.programme||currentUser.department}`:isCollegeAdmin?`College administrator · ${currentUser.department}`:`Teacher / staff · ${currentUser.department}`;$('#accountDetails').textContent=`${currentUser.name} · Login ID: ${currentUser.username} · ${currentUser.role==='student'?'Student':'Teacher / staff'} · ${currentUser.collegeName||'College'} · ${currentUser.departmentName||currentUser.department}${currentUser.programme?' · '+currentUser.programme:''}${currentUser.semester?' · '+currentUser.semester:''}${currentUser.section?' · Section '+currentUser.section:''}`;}
+function renderStats(){$('#statEvents').textContent=data.events.length;$('#statResources').textContent=data.resources.length;$('#statPapers').textContent=data.papers.length;$('#statUpdates').textContent=data.updates.length;const deptNames={CSE:'Computer Science & Engineering',AIML:'CSE · AI & ML',IT:'Information Technology',ECE:'Electronics & Communication',EE:'Electrical Engineering',EEE:'Electrical & Electronics',ME:'Mechanical Engineering',CE:'Civil Engineering',BSH:'Basic Science & Humanities',OTHER:'Other'};const deptLabel=deptNames[currentUser.department]||currentUser.department;$('#sideCourse').textContent=currentUser.role==='student'?(currentUser.programme||deptLabel):deptLabel;$('#sideSemester').textContent=currentUser.role==='student'?`${currentUser.semester} · ${currentUser.department}`:'Department content manager';$('#spaceLabel').textContent=currentUser.role==='student'?'STUDENT ACADEMIC SPACE':'DEPARTMENT WORKSPACE';$('#navLabel').textContent=currentUser.role==='student'?'My department':'Manage department';$('#welcomeTitle').textContent=currentUser.role==='student'?`Welcome, ${currentUser.name}.`:`${deptLabel} Hub`;$('#welcomeSub').textContent=currentUser.role==='student'?`${currentUser.programme||deptLabel} · ${currentUser.department} · ${currentUser.semester} · ${data.profile.college}`:`Publish notes, CA papers, semester dates and announcements for ${deptLabel}.`;$('#avatar').textContent=(currentUser.name||'U').trim().charAt(0).toUpperCase();$('#topUserName').textContent=currentUser.name;$('#topUserRole').textContent=currentUser.role==='student'?`Student · ${currentUser.programme||currentUser.department}`:`Department staff · ${currentUser.department}`;$('#accountDetails').textContent=`${currentUser.name} · ${currentUser.email} · ${currentUser.role==='student'?'Student':'Department staff'} · ${currentUser.department}${currentUser.role==='student'&&currentUser.programme?' · '+currentUser.programme+' · '+currentUser.semester:''}`;}
 function renderDashboard(){const today=new Date().toISOString().slice(0,10);const ev=[...data.events].filter(e=>!e.date||e.date>=today).sort((a,b)=>(a.date||'').localeCompare(b.date||'')).slice(0,4);$('#dashboardEvents').innerHTML=ev.length?ev.map(e=>{const d=dateObj(e.date);return `<div class="event-row"><div class="date-box"><b>${d?d.getDate():'—'}</b><small>${d?d.toLocaleDateString('en-IN',{month:'short'}):'DATE'}</small></div><div><div class="event-title">${esc(e.title)}</div><div class="event-meta">${esc(e.type)} · ${esc(e.subject||'General')}</div></div><span class="tag">${fmt(e.date)}</span></div>`}).join(''):empty('Add your official CA dates, deadlines and semester milestones.','No dates saved yet');
 const rec=[...data.resources].sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,3);$('#recentResources').innerHTML=rec.length?rec.map(r=>`<div class="resource-mini"><div class="file-icon">DOC</div><div><div class="resource-name">${esc(r.title)}</div><div class="resource-meta">${esc(r.subject)} · ${fmt(r.date)}</div></div><button class="text-link" data-file="${esc(r.id)}" data-type="resource">Open</button></div>`).join(''):empty('Add your first class note or study link.');chart(suggestionsSorted(), '#dashboardChart');
 const upd=[...data.updates].sort((a,b)=>(b.date||'').localeCompare(a.date||'')).slice(0,3);$('#dashboardUpdates').innerHTML=upd.length?upd.map(u=>`<div class="announcement"><div class="announcement-dot"></div><div><strong>${esc(u.title)}</strong><p>${esc(u.message)}</p><p>${fmt(u.date)}</p></div></div>`).join(''):empty('Save an announcement from your college.');}
@@ -45,7 +44,6 @@ let attendanceRoster=[];
 let attendanceSessions=[];
 let attendanceLoadedSemester='';
 let attendanceLoadedProgrammeId='';
-let attendanceLoadedSection='';
 let attendanceProgrammes=[];
 function attendanceStatusLabel(status){return ({present:'Present',absent:'Absent',late:'Late',excused:'Excused'})[status]||'Unmarked'}
 async function attendanceRequest(url,options={}){
@@ -62,20 +60,11 @@ function fillAttendanceSemesters(preferred=''){
  const options=Array.from({length:programme.semesterCount},(_,index)=>`<option value="Semester ${index+1}">Semester ${index+1}</option>`).join('');
  select.innerHTML=options;
  if(preferred&&Array.from(select.options).some(option=>option.value===preferred))select.value=preferred;
- fillAttendanceSections();
-}
-function fillAttendanceSections(preferred=''){
- const programme=selectedAttendanceProgramme();const select=$('#attendanceSection');
- if(!programme){select.innerHTML='<option value="">Select a course first</option>';return}
- let sections=programme.sections||['A'];
- if(currentUser.section&&currentUser.section!=='*')sections=sections.filter(value=>value===currentUser.section);
- select.innerHTML=sections.map(section=>`<option value="${esc(section)}">Section ${esc(section)}</option>`).join('')||'<option value="">No assigned section</option>';
- if(preferred&&sections.includes(preferred))select.value=preferred;
 }
 function renderProgrammeList(){
  const target=$('#attendanceProgrammeList');
  if(!attendanceProgrammes.length){target.innerHTML=empty('Add a course or programme above. Each course can have its own semester count.','No courses configured');return}
- target.innerHTML=`<div class="programme-list-heading"><b>Configured courses</b><small>${attendanceProgrammes.length} course${attendanceProgrammes.length===1?'':'s'} in this department</small></div>${attendanceProgrammes.map(programme=>`<div class="programme-item" data-programme-row="${esc(programme.id)}"><div class="programme-item-fields"><div class="form-field"><label>Course / programme</label><input class="field" data-programme-name maxlength="120" value="${esc(programme.name)}" /></div><div class="form-field"><label>Code</label><input class="field" data-programme-code maxlength="30" value="${esc(programme.code||'')}" /></div><div class="form-field"><label>Semesters</label><input class="field" data-programme-count type="number" min="1" max="20" step="1" value="${esc(programme.semesterCount)}" /></div><div class="form-field"><label>Sections (comma separated)</label><input class="field" data-programme-sections maxlength="300" value="${esc((programme.sections||['A']).join(', '))}" /></div></div><div class="programme-item-actions"><button class="btn secondary small" type="button" data-programme-save>Save changes</button><button class="text-link danger-link" type="button" data-programme-delete>Delete</button>${programme.legacy?'<small class="resource-meta">Migrated legacy course — rename and configure it</small>':''}</div></div>`).join('')}`;
+ target.innerHTML=`<div class="programme-list-heading"><b>Configured courses</b><small>${attendanceProgrammes.length} course${attendanceProgrammes.length===1?'':'s'} in this department</small></div>${attendanceProgrammes.map(programme=>`<div class="programme-item" data-programme-row="${esc(programme.id)}"><div class="programme-item-fields"><div class="form-field"><label>Course / programme</label><input class="field" data-programme-name maxlength="120" value="${esc(programme.name)}" /></div><div class="form-field"><label>Code</label><input class="field" data-programme-code maxlength="30" value="${esc(programme.code||'')}" /></div><div class="form-field"><label>Semesters</label><input class="field" data-programme-count type="number" min="1" max="20" step="1" value="${esc(programme.semesterCount)}" /></div></div><div class="programme-item-actions"><button class="btn secondary small" type="button" data-programme-save>Save changes</button><button class="text-link danger-link" type="button" data-programme-delete>Delete</button>${programme.legacy?'<small class="resource-meta">Migrated legacy course — rename and configure it</small>':''}</div></div>`).join('')}`;
 }
 async function refreshAttendanceProgrammes(preferredId=''){
  const result=await attendanceRequest('/api/attendance/programmes');
@@ -90,14 +79,14 @@ function renderAttendanceRoster(defaultEntries=[]){
  const area=$('#attendanceRosterArea');
  if(!attendanceRoster.length){area.innerHTML=empty('Create student accounts for this course and semester, then load the list again.','No students registered');$('#attendanceSaveBtn').disabled=true;return}
  const existing=new Map(defaultEntries.map(entry=>[entry.studentId,entry.status]));
- area.innerHTML=`<div class="attendance-roster-head"><div><b>${attendanceRoster.length} student${attendanceRoster.length===1?'':'s'} found</b><small>Mark every student before saving. Unmarked entries cannot be submitted.</small></div><div class="attendance-bulk"><button class="text-link" type="button" data-attendance-bulk="present">Mark all present</button><button class="text-link" type="button" data-attendance-bulk="absent">Mark all absent</button></div></div><div class="table-wrap"><table class="data-table attendance-table"><thead><tr><th>Student</th><th>Unique Login ID</th><th>Attendance status</th></tr></thead><tbody>${attendanceRoster.map(student=>{const status=existing.get(student.id)||'';return `<tr><td><b>${esc(student.name)}</b></td><td>${esc(student.loginId)}</td><td><select class="field attendance-status-select" data-attendance-student="${esc(student.id)}" aria-label="Attendance status for ${esc(student.name)}"><option value="">Select status</option><option value="present" ${status==='present'?'selected':''}>Present</option><option value="absent" ${status==='absent'?'selected':''}>Absent</option><option value="late" ${status==='late'?'selected':''}>Late</option><option value="excused" ${status==='excused'?'selected':''}>Excused</option></select></td></tr>`}).join('')}</tbody></table></div>`;
+ area.innerHTML=`<div class="attendance-roster-head"><div><b>${attendanceRoster.length} student${attendanceRoster.length===1?'':'s'} found</b><small>Mark every student before saving. Unmarked entries cannot be submitted.</small></div><div class="attendance-bulk"><button class="text-link" type="button" data-attendance-bulk="present">Mark all present</button><button class="text-link" type="button" data-attendance-bulk="absent">Mark all absent</button></div></div><div class="table-wrap"><table class="data-table attendance-table"><thead><tr><th>Student</th><th>Email</th><th>Attendance status</th></tr></thead><tbody>${attendanceRoster.map(student=>{const status=existing.get(student.id)||'';return `<tr><td><b>${esc(student.name)}</b></td><td>${esc(student.email)}</td><td><select class="field attendance-status-select" data-attendance-student="${esc(student.id)}" aria-label="Attendance status for ${esc(student.name)}"><option value="">Select status</option><option value="present" ${status==='present'?'selected':''}>Present</option><option value="absent" ${status==='absent'?'selected':''}>Absent</option><option value="late" ${status==='late'?'selected':''}>Late</option><option value="excused" ${status==='excused'?'selected':''}>Excused</option></select></td></tr>`}).join('')}</tbody></table></div>`;
  $('#attendanceSaveBtn').disabled=false;
 }
 function renderAttendanceHistory(){
  const target=$('#attendanceHistory');
  const semester=$('#attendanceSemester').value;
  const programmeId=$('#attendanceProgramme').value;
- const section=$('#attendanceSection').value;const sessions=attendanceSessions.filter(session=>session.semester===semester&&session.programmeId===programmeId&&String(session.section||'A')===section);
+ const sessions=attendanceSessions.filter(session=>session.semester===semester&&session.programmeId===programmeId);
  $('#attendanceHistoryPanel').hidden=false;
  $('#attendanceHistorySubtitle').textContent=`${sessions.length} saved class session${sessions.length===1?'':'s'} for ${selectedAttendanceProgramme()?.name||'this course'}, ${semester}.`;
  if(!sessions.length){target.innerHTML=empty('Saved attendance sessions will appear here.','No attendance recorded yet');return}
@@ -106,15 +95,14 @@ function renderAttendanceHistory(){
 async function loadStaffAttendance(){
  const semester=$('#attendanceSemester').value;
  const programmeId=$('#attendanceProgramme').value;
- const section=$('#attendanceSection').value;
- if(!programmeId||!semester||!section){$('#attendanceStatus').textContent='Select a course, semester and section first.';return}
+ if(!programmeId||!semester){$('#attendanceStatus').textContent='Select a course and semester first.';return}
  $('#attendanceStatus').textContent='Loading student list…';
  try{
-  const query=new URLSearchParams({programmeId,semester,section});
+  const query=new URLSearchParams({programmeId,semester});
   const result=await attendanceRequest('/api/attendance?'+query.toString());
-  attendanceRoster=result.students||[];attendanceSessions=result.sessions||[];attendanceLoadedSemester=semester;attendanceLoadedProgrammeId=programmeId;attendanceLoadedSection=section;
+  attendanceRoster=result.students||[];attendanceSessions=result.sessions||[];attendanceLoadedSemester=semester;attendanceLoadedProgrammeId=programmeId;
   renderAttendanceRoster();renderAttendanceHistory();
-  $('#attendanceStatus').textContent=attendanceRoster.length?`${attendanceRoster.length} student accounts loaded for ${result.programme?.name||'this course'}, ${semester}, Section ${section}.`:'No students found for this course, semester and section.';
+  $('#attendanceStatus').textContent=attendanceRoster.length?`${attendanceRoster.length} student accounts loaded for ${result.programme?.name||'this course'}, ${semester}.`:'No students found for this course and semester.';
  }catch(error){$('#attendanceStatus').textContent=error.message;attendanceRoster=[];renderAttendanceRoster()}
 }
 async function renderStudentAttendance(){
@@ -122,7 +110,7 @@ async function renderStudentAttendance(){
  summaryEl.innerHTML='<div class="panel">Loading your attendance…</div>';
  try{
   const result=await attendanceRequest('/api/attendance');
-  $('#attendanceStudentContext').innerHTML=`<b>${esc(result.programme||currentUser.programme||'Programme not assigned')}</b><div class="resource-meta">${esc(currentUser.department)} · ${esc(result.semester||currentUser.semester||'Semester not assigned')} · Section ${esc(currentUser.section||'A')}</div>`;
+  $('#attendanceStudentContext').innerHTML=`<b>${esc(result.programme||currentUser.programme||'Programme not assigned')}</b><div class="resource-meta">${esc(currentUser.department)} · ${esc(result.semester||currentUser.semester||'Semester not assigned')}</div>`;
   const summary=result.summary||{total:0,attended:0,absent:0,excused:0,percentage:null};
   const stats=[['Attendance percentage',summary.percentage===null?'—':summary.percentage+'%'],['Classes counted',summary.total],['Present / late',summary.attended],['Absent',summary.absent],['Excused',summary.excused]];
   summaryEl.innerHTML=stats.map((item,index)=>`<div class="stat attendance-stat"><div><div class="stat-label">${item[0]}</div><div class="stat-value">${item[1]}</div><div class="stat-note">${index===0?'Excused sessions are excluded from the percentage':index===1?'Present, late and absent sessions':''}</div></div><div class="stat-icon ${index===0?'soft-teal':'soft-blue'}">${index===0?'％':'✓'}</div></div>`).join('');
@@ -133,20 +121,18 @@ async function renderStudentAttendance(){
 async function initializeAttendance(){
  if(canManage){
   $('#attendanceStudentPanel').hidden=true;
-  $('#attendanceProgrammeSettings').hidden=!isCollegeAdmin;
-  $('#attendanceProgrammeAdminNote').hidden=isCollegeAdmin;
+  $('#attendanceProgrammeSettings').hidden=false;
   $('#attendanceStaffPanel').hidden=false;
   const today=new Date();$('#attendanceDate').value=[today.getFullYear(),String(today.getMonth()+1).padStart(2,'0'),String(today.getDate()).padStart(2,'0')].join('-');
   $('#attendanceSessionForm').addEventListener('submit',event=>event.preventDefault());
   await refreshAttendanceProgrammes();
-  if(isCollegeAdmin){
   $('#programmeCreateForm').addEventListener('submit',async event=>{
    event.preventDefault();
    const button=event.submitter||event.currentTarget.querySelector('button[type="submit"]');button.disabled=true;
    try{
-    const body={name:$('#programmeName').value.trim(),code:$('#programmeCode').value.trim(),semesterCount:Number($('#programmeSemesterCount').value),sections:$('#programmeSections').value.split(',').map(value=>value.trim()).filter(Boolean)};
+    const body={name:$('#programmeName').value.trim(),code:$('#programmeCode').value.trim(),semesterCount:Number($('#programmeSemesterCount').value)};
     const result=await attendanceRequest('/api/attendance/programmes',{method:'POST',body:JSON.stringify(body)});
-    $('#programmeCreateForm').reset();$('#programmeSemesterCount').value='8';$('#programmeSections').value='A';
+    $('#programmeCreateForm').reset();$('#programmeSemesterCount').value='8';
     await refreshAttendanceProgrammes(result.programme.id);toast('Course / programme added.');
    }catch(error){toast(error.message)}finally{button.disabled=false}
   });
@@ -156,7 +142,7 @@ async function initializeAttendance(){
    if(event.target.closest('[data-programme-save]')){
     const button=event.target.closest('[data-programme-save]');button.disabled=true;
     try{
-     const body={name:row.querySelector('[data-programme-name]').value.trim(),code:row.querySelector('[data-programme-code]').value.trim(),semesterCount:Number(row.querySelector('[data-programme-count]').value),sections:row.querySelector('[data-programme-sections]').value.split(',').map(value=>value.trim()).filter(Boolean)};
+     const body={name:row.querySelector('[data-programme-name]').value.trim(),code:row.querySelector('[data-programme-code]').value.trim(),semesterCount:Number(row.querySelector('[data-programme-count]').value)};
      await attendanceRequest('/api/attendance/programmes/'+encodeURIComponent(id),{method:'PUT',body:JSON.stringify(body)});
      await refreshAttendanceProgrammes(id);toast('Course settings saved.');
     }catch(error){toast(error.message)}finally{button.disabled=false}
@@ -166,22 +152,19 @@ async function initializeAttendance(){
     try{await attendanceRequest('/api/attendance/programmes/'+encodeURIComponent(id),{method:'DELETE'});await refreshAttendanceProgrammes();attendanceRoster=[];attendanceSessions=[];attendanceLoadedSemester='';attendanceLoadedProgrammeId='';renderAttendanceRoster();$('#attendanceHistoryPanel').hidden=true;toast('Course / programme deleted.')}catch(error){toast(error.message)}
    }
   });
-  }
-  $('#attendanceProgramme').addEventListener('change',()=>{fillAttendanceSemesters();attendanceRoster=[];attendanceSessions=[];attendanceLoadedSemester='';attendanceLoadedProgrammeId='';attendanceLoadedSection='';renderAttendanceRoster();$('#attendanceHistoryPanel').hidden=true;$('#attendanceStatus').textContent='Load the student list for this course, semester and section.'});
+  $('#attendanceProgramme').addEventListener('change',()=>{fillAttendanceSemesters();attendanceRoster=[];attendanceSessions=[];attendanceLoadedSemester='';attendanceLoadedProgrammeId='';renderAttendanceRoster();$('#attendanceHistoryPanel').hidden=true;$('#attendanceStatus').textContent='Load the student list for this course and semester.'});
   $('#attendanceSemester').addEventListener('change',()=>{attendanceRoster=[];attendanceSessions=[];attendanceLoadedSemester='';attendanceLoadedProgrammeId='';renderAttendanceRoster();$('#attendanceHistoryPanel').hidden=true;$('#attendanceStatus').textContent='Load the student list for this semester.'});
-  $('#attendanceSection').addEventListener('change',()=>{attendanceRoster=[];attendanceSessions=[];attendanceLoadedSemester='';attendanceLoadedProgrammeId='';attendanceLoadedSection='';renderAttendanceRoster();$('#attendanceHistoryPanel').hidden=true;$('#attendanceStatus').textContent='Load the student list for this section.'});
   $('#attendanceLoadRoster').addEventListener('click',loadStaffAttendance);
   $('#attendanceSaveBtn').addEventListener('click',async()=>{
    const programmeId=$('#attendanceProgramme').value,semester=$('#attendanceSemester').value;
-   const section=$('#attendanceSection').value;
-   if(!attendanceRoster.length||attendanceLoadedSemester!==semester||attendanceLoadedProgrammeId!==programmeId||attendanceLoadedSection!==section){toast('Load the student list first.');return}
+   if(!attendanceRoster.length||attendanceLoadedSemester!==semester||attendanceLoadedProgrammeId!==programmeId){toast('Load the student list first.');return}
    const subject=$('#attendanceSubject').value.trim();const date=$('#attendanceDate').value;
    if(subject.length<2||!date){toast('Enter a subject and class date.');return}
    const records=$$('[data-attendance-student]').map(select=>({studentId:select.dataset.attendanceStudent,status:select.value}));
    if(records.some(record=>!record.status)){toast('Mark every student before saving.');return}
    const button=$('#attendanceSaveBtn');button.disabled=true;button.textContent='Saving…';
    try{
-    await attendanceRequest('/api/attendance',{method:'POST',body:JSON.stringify({programmeId,semester,section,subject,date,period:$('#attendancePeriod').value.trim(),topic:$('#attendanceTopic').value.trim(),records})});
+    await attendanceRequest('/api/attendance',{method:'POST',body:JSON.stringify({programmeId,semester,subject,date,period:$('#attendancePeriod').value.trim(),topic:$('#attendanceTopic').value.trim(),records})});
     toast('Attendance saved successfully.');$('#attendanceStatus').textContent='Attendance saved.';$('#attendanceSubject').value='';$('#attendancePeriod').value='';$('#attendanceTopic').value='';renderAttendanceRoster();await loadStaffAttendance();
    }catch(error){toast(error.message);$('#attendanceStatus').textContent=error.message}
    finally{button.disabled=!attendanceRoster.length;button.textContent='Save attendance'}
@@ -224,105 +207,5 @@ async function signOut(){try{await fetch('/api/auth/logout',{method:'POST',crede
 $('#logoutBtn').addEventListener('click',signOut);
 $('#settingsLogout').addEventListener('click',signOut);
 async function initializeDepartmentWorkspace(){try{const response=await fetch('/api/data',{credentials:'same-origin'});const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error||'Your session has expired.');data=result.data;renderAll();initializeAttendance();if('serviceWorker' in navigator && (location.protocol==='https:' || location.hostname==='localhost' || location.hostname==='127.0.0.1'))navigator.serviceWorker.register('./sw.js').catch(()=>{});}catch(error){toast(error.message||'Could not load department information.');if(error.message&&error.message.toLowerCase().includes('sign in'))window.location.reload();}}
-
-let collegeAdminConfig=null;
-function adminSelect(id){return document.getElementById(id)}
-function adminFillBranches(prefix){
- const branchSelect=adminSelect(`admin${prefix}Branch`);
- if(!branchSelect||!collegeAdminConfig)return;
- const branches=collegeAdminConfig.college.departments||[];
- branchSelect.innerHTML='<option value="">Choose branch</option>'+branches.map(branch=>`<option value="${esc(branch.id)}">${esc(branch.name)} (${esc(branch.id)})</option>`).join('');
- if(branches.length===1)branchSelect.value=branches[0].id;
- adminFillProgrammes(prefix);
-}
-function adminFillProgrammes(prefix){
- const branch=adminSelect(`admin${prefix}Branch`)?.value||'';
- const programmeSelect=adminSelect(`admin${prefix}Programme`);
- if(!programmeSelect||!collegeAdminConfig)return;
- const programmes=collegeAdminConfig.programmesByDepartment?.[branch]||[];
- programmeSelect.innerHTML='<option value="">Choose course / programme</option>'+programmes.map(programme=>`<option value="${esc(programme.id)}">${esc(programme.name)} · ${programme.semesterCount} semesters</option>`).join('');
- adminFillProgrammeDependents(prefix);
-}
-function adminFillProgrammeDependents(prefix){
- const programmeId=adminSelect(`admin${prefix}Programme`)?.value||'';
- const branch=adminSelect(`admin${prefix}Branch`)?.value||'';
- const programme=(collegeAdminConfig?.programmesByDepartment?.[branch]||[]).find(item=>item.id===programmeId);
- const semesterSelect=adminSelect(`admin${prefix}Semester`);
- const sectionSelect=adminSelect(`admin${prefix}Section`);
- if(!semesterSelect||!sectionSelect)return;
- if(prefix==='Teacher'){
-  const semesterOptions=['<option value="*">All semesters</option>'];
-  if(programme)for(let n=1;n<=programme.semesterCount;n++)semesterOptions.push(`<option value="Semester ${n}">Semester ${n}</option>`);
-  semesterSelect.innerHTML=semesterOptions.join('');
-  const sections=programme?.sections||[];
-  sectionSelect.innerHTML='<option value="*">All sections</option>'+sections.map(section=>`<option value="${esc(section)}">Section ${esc(section)}</option>`).join('');
- }else{
-  const semesters=programme?Array.from({length:programme.semesterCount},(_,i)=>`<option value="Semester ${i+1}">Semester ${i+1}</option>`):[];
-  semesterSelect.innerHTML='<option value="">Choose semester</option>'+semesters.join('');
-  sectionSelect.innerHTML='<option value="">Choose section</option>'+(programme?.sections||[]).map(section=>`<option value="${esc(section)}">Section ${esc(section)}</option>`).join('');
- }
-}
-async function refreshCollegeAdminConfig(){
- const result=await attendanceRequest('/api/admin/college-config');
- collegeAdminConfig=result;
- const c=result.college,l=c.limits,u=result.usage;
- $('#collegeAdminIdentity').textContent=`${c.name} · College code: ${c.code}`;
- $('#adminTeacherCount').textContent=`${u.teachers} / ${l.maxTeachers}`;
- $('#adminTeacherLimit').textContent=`${Math.max(0,l.maxTeachers-u.teachers)} teacher/staff account slots remaining`;
- $('#adminStudentCount').textContent=`${u.students} / ${l.maxStudents}`;
- $('#adminStudentLimit').textContent=`${Math.max(0,l.maxStudents-u.students)} student account slots remaining`;
- $('#adminBranchCount').textContent=`${u.branches} / ${l.maxBranches}`;
- $('#adminBranchLimit').textContent=`${Math.max(0,l.maxBranches-u.branches)} branch slots remaining`;
-}
-async function initializeCollegeAdminPanel(){
- const panel=$('#collegeAdminPanel');
- if(!isCollegeAdmin||!panel)return;
- panel.hidden=false;
- try{
-  await refreshCollegeAdminConfig();
-  adminFillBranches('Teacher');adminFillBranches('Student');
-  $('#adminTeacherBranch').addEventListener('change',()=>adminFillProgrammes('Teacher'));
-  $('#adminTeacherProgramme').addEventListener('change',()=>adminFillProgrammeDependents('Teacher'));
-  $('#adminStudentBranch').addEventListener('change',()=>adminFillProgrammes('Student'));
-  $('#adminStudentProgramme').addEventListener('change',()=>adminFillProgrammeDependents('Student'));
-  $('#refreshCollegeAdmin').addEventListener('click',async()=>{try{await refreshCollegeAdminConfig();adminFillBranches('Teacher');adminFillBranches('Student');toast('College account summary refreshed.')}catch(error){toast(error.message)}});
-  $('#adminCollegeProfileForm').addEventListener('submit',async event=>{
-   event.preventDefault();const button=$('#adminCollegeProfileSave'),status=$('#adminCollegeProfileStatus');button.disabled=true;status.textContent='Saving college identity…';
-   try{
-    await attendanceRequest('/api/admin/college-profile',{method:'PUT',body:JSON.stringify({name:$('#adminCollegeName').value.trim(),code:$('#adminCollegeCode').value.trim()})});
-    status.textContent='College name and code saved. The new code will be required at the next sign-in.';toast('College identity updated.');await refreshCollegeAdminConfig();
-   }catch(error){status.textContent=error.message;toast(error.message)}finally{button.disabled=false}
-  });
-  $('#adminCapacityForm').addEventListener('submit',async event=>{
-   event.preventDefault();const button=$('#adminCapacitySave'),status=$('#adminCapacityStatus');button.disabled=true;status.textContent='Saving capacity limits…';
-   try{
-    await attendanceRequest('/api/admin/college-limits',{method:'PUT',body:JSON.stringify({maxTeachers:Number($('#adminMaxTeachers').value),maxStudents:Number($('#adminMaxStudents').value),maxBranches:Number($('#adminMaxBranches').value),maxSectionsPerProgramme:Number($('#adminMaxSections').value)})});
-    status.textContent='College limits saved.';toast('College capacity limits updated.');await refreshCollegeAdminConfig();
-   }catch(error){status.textContent=error.message;toast(error.message)}finally{button.disabled=false}
-  });
-  $('#adminBranchForm').addEventListener('submit',async event=>{
-   event.preventDefault();const button=$('#adminBranchCreate'),status=$('#adminBranchStatus');button.disabled=true;status.textContent='Adding branch…';
-   try{
-    await attendanceRequest('/api/admin/branches',{method:'POST',body:JSON.stringify({id:$('#adminBranchCode').value.trim(),name:$('#adminBranchName').value.trim()})});
-    $('#adminBranchForm').reset();status.textContent='Branch added. Sign out and sign in again to select it in your administrator workspace.';toast('Branch added.');await refreshCollegeAdminConfig();adminFillBranches('Teacher');adminFillBranches('Student');
-   }catch(error){status.textContent=error.message;toast(error.message)}finally{button.disabled=false}
-  });
-  $('#adminTeacherForm').addEventListener('submit',async event=>{
-   event.preventDefault();const button=$('#adminTeacherCreate'),status=$('#adminTeacherStatus');button.disabled=true;status.textContent='Creating teacher account…';
-   try{
-    await attendanceRequest('/api/admin/accounts/teacher',{method:'POST',body:JSON.stringify({name:$('#adminTeacherName').value.trim(),username:$('#adminTeacherLoginId').value.trim(),password:$('#adminTeacherPassword').value,department:$('#adminTeacherBranch').value,programmeId:$('#adminTeacherProgramme').value,semester:$('#adminTeacherSemester').value,section:$('#adminTeacherSection').value})});
-    $('#adminTeacherForm').reset();adminFillBranches('Teacher');status.textContent='Teacher account created. Give the Login ID and temporary password directly to the teacher.';toast('Teacher account created.');await refreshCollegeAdminConfig();
-   }catch(error){status.textContent=error.message;toast(error.message)}finally{button.disabled=false}
-  });
-  $('#adminStudentForm').addEventListener('submit',async event=>{
-   event.preventDefault();const button=$('#adminStudentCreate'),status=$('#adminStudentStatus');button.disabled=true;status.textContent='Creating student account…';
-   try{
-    await attendanceRequest('/api/admin/accounts/student',{method:'POST',body:JSON.stringify({name:$('#adminStudentName').value.trim(),username:$('#adminStudentLoginId').value.trim(),password:$('#adminStudentPassword').value,department:$('#adminStudentBranch').value,programmeId:$('#adminStudentProgramme').value,semester:$('#adminStudentSemester').value,section:$('#adminStudentSection').value})});
-    $('#adminStudentForm').reset();adminFillBranches('Student');status.textContent='Student account created. Give the Login ID and temporary password securely to the student.';toast('Student account created.');await refreshCollegeAdminConfig();
-   }catch(error){status.textContent=error.message;toast(error.message)}finally{button.disabled=false}
-  });
- }catch(error){panel.hidden=false;$('#collegeAdminIdentity').textContent=error.message;toast('College administration details could not be loaded.');}
-}
 initializeDepartmentWorkspace();
-initializeCollegeAdminPanel();
 })();

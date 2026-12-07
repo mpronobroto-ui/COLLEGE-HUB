@@ -61,21 +61,19 @@ test('CampusSahayak enforces department access, indexes text, cites sources and 
   const base = `http://127.0.0.1:${server.address().port}`;
   const db = loadDatabase();
   db.users.push(
-    { id: crypto.randomUUID(), name: 'AIML Department', username: 'aiml.staff', passwordHash: hashPassword('Secure-Test-Password!'), role: 'department', department: 'AIML', semester: '' },
-    { id: crypto.randomUUID(), name: 'AIML Student', username: 'aiml.student', passwordHash: hashPassword('Student-Test-Password!'), role: 'student', department: 'AIML', semester: 'Semester 1' },
-    { id: crypto.randomUUID(), name: 'CSE Student', username: 'cse.student', passwordHash: hashPassword('CSE-Test-Password!'), role: 'student', department: 'CSE', semester: 'Semester 1' }
+    { id: crypto.randomUUID(), name: 'AIML Department', email: 'aiml.staff@test.invalid', passwordHash: hashPassword('Secure-Test-Password!'), role: 'department', department: 'AIML', semester: '' },
+    { id: crypto.randomUUID(), name: 'AIML Student', email: 'aiml.student@test.invalid', passwordHash: hashPassword('Student-Test-Password!'), role: 'student', department: 'AIML', semester: 'Semester 1' },
+    { id: crypto.randomUUID(), name: 'CSE Student', email: 'cse.student@test.invalid', passwordHash: hashPassword('CSE-Test-Password!'), role: 'student', department: 'CSE', semester: 'Semester 1' }
   );
   saveDatabase(db);
 
-  const staffLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { collegeCode: 'DEFAULT', username: 'aiml.staff', password: 'Secure-Test-Password!', portal: 'department' } });
+  const staffLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { email: 'aiml.staff@test.invalid', password: 'Secure-Test-Password!', portal: 'department', department: 'AIML' } });
   assert.equal(staffLogin.response.status, 200);
   const staffCookie = cookieFrom(staffLogin.response);
-  const selectedScope = await jsonRequest(base, '/api/auth/select-scope', { method: 'POST', cookie: staffCookie, body: { scopeId: staffLogin.data.scopes[0].id } });
-  assert.equal(selectedScope.response.status, 200);
-  const studentLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { collegeCode: 'DEFAULT', username: 'aiml.student', password: 'Student-Test-Password!', portal: 'student' } });
+  const studentLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { email: 'aiml.student@test.invalid', password: 'Student-Test-Password!', portal: 'student', department: 'AIML' } });
   assert.equal(studentLogin.response.status, 200);
   const studentCookie = cookieFrom(studentLogin.response);
-  const cseLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { collegeCode: 'DEFAULT', username: 'cse.student', password: 'CSE-Test-Password!', portal: 'student' } });
+  const cseLogin = await jsonRequest(base, '/api/auth/login', { method: 'POST', body: { email: 'cse.student@test.invalid', password: 'CSE-Test-Password!', portal: 'student', department: 'CSE' } });
   const cseCookie = cookieFrom(cseLogin.response);
 
   const denied = await jsonRequest(base, '/api/campus-sahayak/documents', { method: 'POST', cookie: studentCookie, body: { name: 'policy.txt', type: 'text/plain', dataUrl: 'data:text/plain;base64,' + Buffer.from('not allowed').toString('base64') } });

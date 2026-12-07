@@ -3,7 +3,7 @@
   const $ = selector => document.querySelector(selector);
   const user = window.COLLEGE_HUB_USER || {};
   const isDepartmentAdmin = user.role === 'department';
-  const offlineKey = `college-hub-sahayak-offline-${String(user.collegeCode || 'unknown').toUpperCase()}-${String(user.department || 'unknown').toUpperCase()}`;
+  const offlineKey = `college-hub-sahayak-offline-${String(user.department || 'unknown').toUpperCase()}`;
   let latestContacts = null;
   let lastAnswer = '';
   let recognition = null;

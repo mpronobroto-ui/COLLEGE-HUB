@@ -1,35 +1,30 @@
-COLLEGE HUB 5.4.1 — LOGIN AND ACCOUNT GUIDE
+COLLEGE HUB v5.3.1 — INVALID CREDENTIALS FIX
 
-LOGIN FORMAT
-1. Select the correct college.
-2. Select Student or Teacher / staff.
-3. Enter the unique non-email Login ID issued by the college.
-4. Enter the private password.
+WHY IT HAPPENED
+The deployed application reads users from Supabase. In v5.3, the demo seeding script wrote only to Render's local JSON file. Render login therefore could not find those demo accounts in the Supabase state row. v5.3.1 changes the seeding script to use loadDatabaseAsync/saveDatabaseAsync, so it writes to the same Supabase state used by live login.
 
-Gmail/email is not a login option. A Login ID can be a staff ID, employee number, roll number or college-issued username. The Login ID must be unique inside its college. A password alone is not an account identifier; each person should have their own Login ID and private password.
+QUICK DEMO LOGIN SETUP ON RENDER
+1. Open Render -> your College Hub Web Service -> Environment.
+2. Add DEMO_PASSWORD with a private password of at least 12 characters. Do not send it in chat and do not commit it to GitHub.
+3. Keep the existing Supabase variables unchanged. In particular, SUPABASE_URL must be the base URL (without /rest/v1/).
+4. Keep this Build Command: npm install && npm test && npm run seed-demo
+5. Deploy the v5.3.1 project. The build seed step will save the demo accounts to Supabase.
 
-TEACHER LOGIN
-After valid credentials are accepted, a teacher sees only their assigned branch, course, semester and section scopes. They select the workspace they need and then enter it. If a teacher should see another scope, the college administrator must add that assignment.
+LOGIN DETAILS (use the private DEMO_PASSWORD value you configured in Render)
+Student: student.demo@collegehub.demo; choose Student portal and AIML department.
+AIML staff: aiml.department@collegehub.demo; choose Department portal and AIML department.
+CSE staff: cse.department@collegehub.demo; choose Department portal and CSE department.
+ECE staff: ece.department@collegehub.demo; choose Department portal and ECE department.
 
-COLLEGE ADMIN
-The college administrator signs in through Teacher / staff using the college code, admin Login ID and password. Open Settings -> Manage this college to:
-- Create teacher/staff accounts.
-- Create student accounts.
-- Set account/branch/section capacity limits.
-- Add branches.
-- Rename the college and change its college code.
-Courses, semester counts and section labels are configured under Attendance -> Course & programme settings.
+IMPORTANT LOGIN CHECKS
+- Portal must match the account role: Student accounts use Student portal; department accounts use Department portal.
+- The selected department must match the account's department.
+- Do not use your personal Gmail unless an administrator has provisioned that exact email as a College Hub account. There is no open public sign-up.
+- Copy the password exactly and check for leading/trailing spaces.
+- Do not use the local-only default demo password on Render.
 
-IF THERE IS NO ADMIN LOGIN YET
-On a trusted setup computer with the project's .env connected to the correct Supabase project, set COLLEGE_CODE, COLLEGE_ADMIN_USERNAME, COLLEGE_ADMIN_PASSWORD (12+ characters), and optionally COLLEGE_ADMIN_NAME. Then run:
+REAL COLLEGE ACCOUNTS
+For real accounts, use the scripts create-department-user and create-student-user from a trusted computer with the project folder and the SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_STATE_TABLE and SUPABASE_STORAGE_BUCKET environment variables set. The scripts write to Supabase. Create/configure the programme in the department account before provisioning students. Never upload .env or secret keys to GitHub.
 
-npm run create-college-admin
-
-For a brand-new institution, use NEW_COLLEGE_CODE, NEW_COLLEGE_NAME, NEW_COLLEGE_BRANCHES, NEW_COLLEGE_ADMIN_USERNAME and NEW_COLLEGE_ADMIN_PASSWORD, with optional NEW_COLLEGE_MAX_TEACHERS, NEW_COLLEGE_MAX_STUDENTS, NEW_COLLEGE_MAX_BRANCHES and NEW_COLLEGE_MAX_SECTIONS, then run:
-
-npm run create-college
-
-DEMO LOGIN
-Local demo only: college code DEFAULT; admin.demo, staff IDs cse.staff.demo / aiml.staff.demo / ece.staff.demo, student.demo; local demo password CollegeHub-Demo-2026!. Never use these sample credentials for a real institution. On Supabase deployments demo seeding is disabled by default.
-
-Do not share passwords in screenshots or public messages. If a user forgets a password, the college administrator must issue a new one through the approved account management process; this prototype does not include self-service email recovery.
+PRODUCTION CAUTION
+Demo emails are known sample identities. Use them only for testing. For a real college deployment, omit `npm run seed-demo` from the Render build command and provision verified college accounts instead.

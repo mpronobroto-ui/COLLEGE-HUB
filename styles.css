@@ -80,13 +80,3 @@ body.student-view #attendanceStaffPanel,body.student-view #attendanceHistoryPane
 .programme-item-actions small{color:var(--muted);font-size:10px}
 .attendance-student-context{margin-bottom:14px;color:var(--ink);font-size:13px}
 @media(max-width:760px){.programme-item-fields{grid-template-columns:1fr}.programme-list-heading{align-items:flex-start;flex-direction:column}}
-
-/* College administrator account management */
-.college-admin-panel { margin-bottom: 18px; }
-.college-admin-panel > .panel-head h2 { margin: 3px 0 4px; }
-.admin-capacity-grid { margin: 14px 0 18px; }
-.admin-capacity-grid .stat { min-width: 0; }
-.college-admin-panel .sahayak-form { display: grid; gap: 11px; }
-.college-admin-panel .form-field { display: grid; gap: 5px; }
-.college-admin-panel .form-field label { font-size: 12px; font-weight: 650; color: var(--muted, #67738d); }
-.college-admin-panel .sahayak-form .btn { width: 100%; }

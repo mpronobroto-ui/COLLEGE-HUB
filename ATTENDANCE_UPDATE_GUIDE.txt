@@ -1,44 +1,80 @@
-COLLEGE HUB 5.4.1 — ATTENDANCE / COURSE SETUP
+COLLEGE HUB v5.3.1 — CONFIGURABLE COURSES / PROGRAMMES + ATTENDANCE + LOGIN FIX
 
-COURSE STRUCTURE
-- College administrator opens Attendance -> Course & programme settings.
-- Add each course/programme with its official name/code, semester count (1-20) and section list (for example A,B,C,D).
-- Different programmes can have different semester counts: an MCA can have 4, BCA 6 and BTech 8. The app does not force every course to use 8 semesters.
-- The maximum allowed number of sections per course is configured in Settings -> Manage this college.
+WHAT CHANGED
+- Attendance no longer uses a hard-coded Semester 1–8 list.
+- Each department can configure multiple courses/programmes independently.
+- Every programme stores its own name, optional code and semester count (1–20).
+- Example: Diploma / MCA can have 4 semesters, BTech can have 8, and another programme can use a different count.
+- Attendance roster and history are isolated by department + programme + semester.
+- Student accounts are assigned to a programme and semester. Students see only their own attendance.
+- Existing accounts and attendance sessions without a programme assignment are migrated into a clearly labelled legacy programme. Its semester count is inferred from existing records, and the data is preserved.
+- Department staff can rename/edit programme settings. A programme cannot be deleted while it has student accounts or attendance sessions.
 
-STUDENT ROSTER
-- College administrator provisions students through Settings -> Manage this college -> Create student login.
-- Each student gets an individual non-email Login ID and private password.
-- Assign the student to the correct college, branch, course, semester and section.
-- A student only sees their own attendance history and percentage.
+HOW TO CONFIGURE COURSES
+1. Sign in through Department login.
+2. Open Attendance.
+3. In Course & programme settings, enter the course/programme name, optional code and its semester count.
+4. Click Add course / programme. Repeat for each course offered by the department.
+5. Review the Configured courses list. Existing migrated accounts appear under "Existing students / course — please configure"; rename it to the appropriate real course and set its actual semester count.
+6. In Mark class attendance, select the course. The Semester dropdown is generated for that course only.
 
-TEACHER ACCESS
-- College administrator creates a teacher/staff account and assigns branch, course, semester and section access.
-- Teacher signs in using college code + Login ID + password.
-- After credentials are verified, the teacher sees a list of only the assigned branch/course/semester/section workspaces and selects one.
-- For multiple separated assignments or multiple branches, the trusted provisioning script supports COLLEGE_HUB_ASSIGNMENTS JSON.
+EXAMPLES
+- BTech Computer Science — 8 semesters
+- MCA — 4 semesters
+- BCA — 6 semesters
+These are examples only. Enter the actual structure approved by your institution.
 
-MARKING ATTENDANCE
-1. Teacher selects assigned course, semester and section.
-2. Enter subject and date (period/topic are optional).
-3. Load the roster.
-4. Mark each registered student Present, Absent, Late or Excused.
-5. Save. The server checks that each student belongs to the selected college, branch, course, semester and section.
+PROVISION STUDENT ACCOUNTS
+Student accounts must be assigned to a department, course/programme and semester by an authorised administrator. Create the programme first in the department Attendance page. The student provisioning script accepts a programme name, code or ID.
 
-ATTENDANCE CALCULATION
-(Present + Late) / (Present + Late + Absent) x 100. Excused entries do not count in the denominator.
+macOS / Linux example:
+COLLEGE_HUB_DEPARTMENT=AIML \
+COLLEGE_HUB_PROGRAMME="BTech CSE (AI & ML)" \
+COLLEGE_HUB_NAME="Student Name" \
+COLLEGE_HUB_EMAIL="student@your-college.edu" \
+COLLEGE_HUB_PASSWORD="use-a-unique-strong-password" \
+COLLEGE_HUB_SEMESTER="Semester 1" \
+npm run create-student-user
 
-SUPABASE
-- Attendance uses the existing college_hub_state row in the configured Supabase project.
-- The private college-documents bucket is for attachments and notes, not attendance data.
-- No additional SQL migration or Render environment variable is required for attendance/course configuration.
+Windows PowerShell example:
+$env:COLLEGE_HUB_DEPARTMENT = "AIML"
+$env:COLLEGE_HUB_PROGRAMME = "BTech CSE (AI & ML)"
+$env:COLLEGE_HUB_NAME = "Student Name"
+$env:COLLEGE_HUB_EMAIL = "student@your-college.edu"
+$env:COLLEGE_HUB_PASSWORD = "use-a-unique-strong-password"
+$env:COLLEGE_HUB_SEMESTER = "Semester 1"
+npm run create-student-user
 
-RENDER
-Build: npm install && npm test && npm run seed-demo
-Start: npm start
-Keep Root Directory blank if package.json is at the repository root.
+For a production Supabase database, run provisioning only in a trusted environment with SUPABASE_URL and SUPABASE_SECRET_KEY set as server-side environment variables. Do not commit a .env file or share the secret key. The updated provisioning scripts use the async database adapter so they can write to the configured Supabase state.
+
+DEPLOYMENT
+1. No Supabase SQL changes are needed. Programme settings and attendance remain in the existing college_hub_state JSONB record.
+2. No new Render environment variables are required. Keep the existing SUPABASE_URL, SUPABASE_SECRET_KEY, SUPABASE_STORAGE_BUCKET and SUPABASE_STATE_TABLE values.
+3. Replace the existing GitHub project files with the contents of this ZIP's college_hub folder. Do not upload .env or secrets.
+4. Keep Render Root Directory blank when package.json is at the repository root.
+5. Build command: npm install && npm test && npm run seed-demo
+6. Start command: npm start
+7. Deploy and check that the build passes.
+
+TESTING
+1. Sign in using Department login and add two sample programmes with different counts, for example MCA = 4 and BTech = 8.
+2. Provision students into each programme and the correct semester.
+3. Select the four-semester programme and verify only Semester 1–4 appear. Select the eight-semester programme and verify Semester 1–8 appear.
+4. Load the roster for one course and semester, mark attendance and save.
+5. Sign in as a student in that same programme/semester. Verify only that student's own attendance appears.
+6. Verify a student from another programme in the same department does not see those records.
+7. Check Supabase Table Editor → college_hub_state to confirm programme and attendance changes persist.
 
 IMPORTANT
-- The app does not use Gmail/email for login. Every student and staff member needs an individually issued Login ID and private password.
-- Attendance is manually marked by assigned staff. It is not GPS, QR, biometric or automatic presence verification.
-- This prototype stores structured data in one Supabase JSONB state row. Migrate to normalized RLS-protected tables before operating many large colleges at production scale.
+- Semester counts are configurable from 1 to 20; they are not guessed from the programme name.
+- Department staff can configure programmes only inside their assigned department.
+- Student accounts must be assigned to the correct programme and semester before their attendance can be marked.
+- Programmes with student accounts or attendance history cannot be deleted, to avoid losing academic records.
+- This is manual staff-marked attendance. It does not verify physical presence with GPS, QR codes, camera or biometrics.
+- Present and Late count as attended; Excused records are excluded from the percentage denominator.
+
+
+LOGIN / DEMO ACCOUNT NOTE (v5.3.1)
+- For a Supabase-backed Render deployment, set DEMO_PASSWORD in Render to a private value at least 12 characters long before using `npm run seed-demo`.
+- v5.3.1 persists these demo accounts to Supabase; the prior version only wrote the local file.
+- Demo student: student.demo@collegehub.demo (Student portal, AIML). Demo AIML department: aiml.department@collegehub.demo (Department portal, AIML). Use your private DEMO_PASSWORD.

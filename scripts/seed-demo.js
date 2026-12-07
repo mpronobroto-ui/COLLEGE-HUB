@@ -5,17 +5,17 @@ const crypto = require('node:crypto');
 const { loadDatabaseAsync, saveDatabaseAsync } = require('../lib/database');
 const { hashPassword } = require('../lib/security');
 
-function upsertUser(db, { name, username, passwordHash, role, department, programme, collegeId, assignments }) {
-  const existing = db.users.find(user => (user.collegeId || 'default') === (collegeId || 'default') && String(user.username || '').toLowerCase() === username.toLowerCase());
+function upsertUser(db, { name, email, passwordHash, role, department, programme }) {
+  const normalizedEmail = email.toLowerCase();
+  const existing = db.users.find(user => String(user.email || '').toLowerCase() === normalizedEmail);
   const record = {
     id: existing?.id || crypto.randomUUID(),
-    collegeId: collegeId || 'default',
-    name, username: username.toLowerCase(),
+    name,
+    email: normalizedEmail,
     passwordHash,
     role,
     department,
     semester: role === 'student' ? 'Semester 1' : '',
-    ...(Array.isArray(assignments) ? { assignments } : {}),
     ...(programme ? {
       programmeId: programme.id,
       programmeName: programme.name
@@ -29,10 +29,6 @@ function upsertUser(db, { name, username, passwordHash, role, department, progra
 async function main() {
   const usingSupabase = Boolean(process.env.SUPABASE_URL && process.env.SUPABASE_SECRET_KEY);
   const demoPassword = process.env.DEMO_PASSWORD || 'CollegeHub-Demo-2026!';
-  if (usingSupabase && String(process.env.ENABLE_DEMO_SEED || '').toLowerCase() !== 'true') {
-    console.log('Demo seeding skipped for this multi-college deployment. Provision a college administrator and issue real college-specific login IDs instead.');
-    return;
-  }
 
   // The default password is only suitable for local evaluation. On a deployed
   // Supabase-backed service, require an owner-controlled secret instead.
@@ -41,14 +37,7 @@ async function main() {
   }
 
   const db = await loadDatabaseAsync();
-  const defaultCollege = db.colleges.find(college => college.id === 'default');
-  const aimlBranch = defaultCollege?.departments.find(branch => branch.id === 'AIML');
-  if (!aimlBranch) {
-    console.log('Demo seeding skipped: the configured default college does not have an AIML branch.');
-    return;
-  }
-  const aimlData = db.departments.AIML || (db.departments.AIML = { programmes: [], events: [], resources: [], papers: [], suggestions: [], updates: [], attendanceSessions: [] });
-  const aimlProgrammes = aimlData.programmes || (aimlData.programmes = []);
+  const aimlProgrammes = db.departments.AIML.programmes || (db.departments.AIML.programmes = []);
   let demoProgramme = aimlProgrammes.find(item => item.id === 'demo-btech-aiml');
   if (!demoProgramme) demoProgramme = aimlProgrammes.find(item => item.name === 'BTech CSE (AI & ML)');
   if (!demoProgramme) {
@@ -61,19 +50,17 @@ async function main() {
 
   const passwordHash = hashPassword(demoPassword);
   const departmentAccounts = [
-    { name: 'CSE Department Demo', username: 'cse.staff.demo', department: 'CSE' },
-    { name: 'AIML Department Demo', username: 'aiml.staff.demo', department: 'AIML' },
-    { name: 'ECE Department Demo', username: 'ece.staff.demo', department: 'ECE' }
+    { name: 'CSE Department Demo', email: 'cse.department@collegehub.demo', department: 'CSE' },
+    { name: 'AIML Department Demo', email: 'aiml.department@collegehub.demo', department: 'AIML' },
+    { name: 'ECE Department Demo', email: 'ece.department@collegehub.demo', department: 'ECE' }
   ];
   for (const account of departmentAccounts) {
-    if (defaultCollege.departments.some(branch => branch.id === account.department)) upsertUser(db, { ...account, passwordHash, role: 'department' });
+    upsertUser(db, { ...account, passwordHash, role: 'department' });
   }
-  const adminBranches = defaultCollege.departments.map(branch => ({ department: branch.id, programmeId: '*', semester: '*', section: '*' }));
-  upsertUser(db, { name: 'College Administrator Demo', username: 'admin.demo', passwordHash, role: 'college_admin', department: defaultCollege.departments[0].id, assignments: adminBranches });
 
   upsertUser(db, {
     name: 'Demo Student',
-    username: 'student.demo',
+    email: 'student.demo@collegehub.demo',
     passwordHash,
     role: 'student',
     department: 'AIML',
@@ -102,10 +89,8 @@ async function main() {
   // Crucial: persist via the same storage path the deployed server reads.
   await saveDatabaseAsync(db);
   console.log(`Demo accounts saved to ${usingSupabase ? 'Supabase' : 'local development storage'}.`);
-  console.log('Administrator login ID: admin.demo');
-  console.log('Department login IDs: cse.staff.demo / aiml.staff.demo / ece.staff.demo (for configured branches)');
-  console.log('Student login ID: student.demo');
-  console.log(`College code: ${defaultCollege.code}`);
+  console.log('Department portals: cse.department@collegehub.demo / aiml.department@collegehub.demo / ece.department@collegehub.demo');
+  console.log('Student portal: student.demo@collegehub.demo');
   console.log('Use the private DEMO_PASSWORD value configured by the owner.');
   console.log('These are demonstration accounts only; replace them with verified college accounts before real use.');
 }

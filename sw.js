@@ -1,4 +1,4 @@
-const CACHE_NAME = 'college-hub-multicollege-v6';
+const CACHE_NAME = 'college-hub-attendance-v5';
 const APP_SHELL = ['./', './index.html', './styles.css', './auth.js', './app.js', './matcher.js', './calendar.js', './campus-sahayak.js', './offline-emergency.js', './manifest.webmanifest', './college-hub.svg'];
 
 self.addEventListener('install', event => {

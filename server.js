@@ -8,8 +8,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { URL } = require('node:url');
 const {
-  DATA_DIR, FILES_DIR, DEPARTMENTS, DEFAULT_COLLEGE_ID, loadDatabaseAsync, saveDatabaseAsync,
-  findDepartment, emptyDepartmentData, tenantDepartmentKey, getCollegeById, getCollegeByCode, getDepartmentData, setDepartmentData
+  DATA_DIR, FILES_DIR, DEPARTMENTS, loadDatabaseAsync, saveDatabaseAsync,
+  findDepartment, emptyDepartmentData
 } = require('./lib/database');
 const { isRemoteStorageEnabled, uploadStoredObject, downloadStoredObject, deleteStoredObject } = require('./lib/storage');
 const { hashPassword, verifyPassword, publicUser, canAccessDepartment } = require('./lib/security');
@@ -85,79 +85,19 @@ function readJson(req, limit = MAX_JSON_BYTES) {
   });
 }
 
-function requestSession(req) {
-  const token = parseCookies(req.headers.cookie || '').ch_session;
-  const session = token ? sessions.get(token) : null;
+async function getSessionUser(req) {
+  const cookies = parseCookies(req.headers.cookie || '');
+  const token = cookies.ch_session;
+  if (!token) return null;
+  const session = sessions.get(token);
   if (!session || session.expiresAt < Date.now()) {
-    if (token) sessions.delete(token);
+    sessions.delete(token);
     return null;
   }
   session.expiresAt = Date.now() + SESSION_TTL_MS;
-  return { token, session };
-}
-
-function publicUserFor(db, user) {
-  const college = getCollegeById(db, user.collegeId || DEFAULT_COLLEGE_ID);
-  const branch = findDepartment(user.department, user.collegeId, db);
-  return publicUser({ ...user, departmentName: branch?.name || user.department }, college);
-}
-
-function availableTeacherScopes(db, user) {
-  const college = getCollegeById(db, user.collegeId || DEFAULT_COLLEGE_ID);
-  if (!college) return [];
-  let assignments = Array.isArray(user.assignments) ? user.assignments : [];
-  if (!assignments.length && user.role === 'college_admin') {
-    assignments = college.departments.map(branch => ({ department: branch.id, section: '*' }));
-  }
-  if (!assignments.length && user.department) assignments = [{ department: user.department, section: user.section || '*' }];
-
-  const scopes = [];
-  const seen = new Set();
-  for (const item of assignments) {
-    const branch = college.departments.find(value => value.id === String(item.department || '').toUpperCase());
-    if (!branch) continue;
-    const data = getDepartmentData(db, college.id, branch.id);
-    const requestedProgramme = String(item.programmeId || '*');
-    const programmes = requestedProgramme === '*'
-      ? (data.programmes || [])
-      : (data.programmes || []).filter(programme => programme.id === requestedProgramme);
-    const sectionValue = String(item.section || '*').trim().toUpperCase();
-    let sections = sectionValue === '*'
-      ? [...new Set(programmes.flatMap(programme => programme.sections || ['A']))]
-      : [sectionValue];
-    if (!sections.length) sections = [sectionValue === '*' ? '*' : sectionValue];
-
-    for (const section of sections) {
-      const key = [branch.id, requestedProgramme, String(item.semester || '*'), section].join('|');
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const programme = requestedProgramme !== '*' ? programmes[0] : null;
-      const labelParts = [branch.name, programme?.name, item.semester && item.semester !== '*' ? item.semester : '', section === '*' ? 'All sections' : `Section ${section}`].filter(Boolean);
-      scopes.push({
-        id: String(scopes.length), department: branch.id, departmentName: branch.name,
-        programmeId: requestedProgramme, semester: String(item.semester || '*'), section,
-        label: labelParts.join(' · ')
-      });
-    }
-  }
-  return scopes;
-}
-
-async function getSessionUser(req) {
-  const found = requestSession(req);
-  if (!found) return null;
   const db = await loadDatabaseAsync();
-  const stored = db.users.find(user => user.id === found.session.userId);
-  if (!stored) return null;
-  if (stored.role === 'student') return { ...stored, activeScope: { department: stored.department, section: stored.section || 'A' } };
-  if (!found.session.activeScope) return null;
-  const scope = found.session.activeScope;
-  const branch = findDepartment(scope.department, stored.collegeId, db);
-  if (!branch) return null;
-  return { ...stored, role: stored.role === 'college_admin' ? 'department' : stored.role, accountType: stored.role, department: scope.department, departmentName: branch.name, section: scope.section || '*', activeScope: scope };
+  return db.users.find(user => user.id === session.userId) || null;
 }
-
-function isCollegeAdmin(user) { return user?.accountType === 'college_admin' || user?.role === 'college_admin'; }
 
 async function authRequired(req, res) {
   const user = await getSessionUser(req);
@@ -170,7 +110,7 @@ async function authRequired(req, res) {
 
 function setSession(res, user, req) {
   const token = crypto.randomBytes(32).toString('hex');
-  sessions.set(token, { userId: user.id, collegeId: user.collegeId || DEFAULT_COLLEGE_ID, activeScope: user.role === 'student' ? { department: user.department, section: user.section || 'A' } : null, expiresAt: Date.now() + SESSION_TTL_MS });
+  sessions.set(token, { userId: user.id, expiresAt: Date.now() + SESSION_TTL_MS });
   const secure = req.headers['x-forwarded-proto'] === 'https' || req.socket.encrypted;
   res.setHeader('Set-Cookie', `ch_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${Math.floor(SESSION_TTL_MS / 1000)}${secure ? '; Secure' : ''}`);
 }
@@ -182,9 +122,9 @@ function clearSession(req, res) {
   res.setHeader('Set-Cookie', `ch_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? '; Secure' : ''}`);
 }
 
-function isRateLimited(req, identity) {
+function isRateLimited(req, email) {
   const ip = req.socket.remoteAddress || 'unknown';
-  const key = `${ip}:${String(identity || '').toLowerCase()}`;
+  const key = `${ip}:${String(email || '').toLowerCase()}`;
   const now = Date.now();
   const attempt = loginAttempts.get(key) || { count: 0, firstAt: now };
   if (now - attempt.firstAt > 15 * 60 * 1000) {
@@ -194,9 +134,9 @@ function isRateLimited(req, identity) {
   return attempt.count >= 8;
 }
 
-function recordFailedLogin(req, identity) {
+function recordFailedLogin(req, email) {
   const ip = req.socket.remoteAddress || 'unknown';
-  const key = `${ip}:${String(identity || '').toLowerCase()}`;
+  const key = `${ip}:${String(email || '').toLowerCase()}`;
   const now = Date.now();
   const attempt = loginAttempts.get(key) || { count: 0, firstAt: now };
   if (now - attempt.firstAt > 15 * 60 * 1000) {
@@ -261,8 +201,8 @@ function sanitizeEmergencyContacts(input) {
   return result;
 }
 
-function recordCampusQuery(db, departmentKey, entry) {
-  const analytics = db.campusSahayakAnalytics[departmentKey] || { queries: 0, unanswered: [], emergencyAlerts: 0, topicCounts: {}, recentEvents: [] };
+function recordCampusQuery(db, department, entry) {
+  const analytics = db.campusSahayakAnalytics[department] || { queries: 0, unanswered: [], emergencyAlerts: 0, topicCounts: {}, recentEvents: [] };
   analytics.queries += 1;
   if (entry.urgency) analytics.emergencyAlerts += 1;
   const topic = String(entry.topic || 'general').slice(0, 40);
@@ -275,7 +215,7 @@ function recordCampusQuery(db, departmentKey, entry) {
   analytics.recentEvents = Array.isArray(analytics.recentEvents) ? analytics.recentEvents : [];
   analytics.recentEvents.unshift({ type: entry.urgency || (entry.unanswered ? 'unanswered' : 'query'), at: new Date().toISOString() });
   analytics.recentEvents = analytics.recentEvents.slice(0, 50);
-  db.campusSahayakAnalytics[departmentKey] = analytics;
+  db.campusSahayakAnalytics[department] = analytics;
 }
 
 function classifyTopic(question) {
@@ -322,12 +262,12 @@ async function saveKnowledgeDocument(user, body, existingId = null) {
   const indexed = await indexDocument(buffer, name, type);
   const id = existingId || crypto.randomUUID();
   const db = await loadDatabaseAsync();
-  const old = existingId ? db.knowledgeDocuments.find(doc => doc.id === existingId && doc.department === user.department && (doc.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID)) : null;
+  const old = existingId ? db.knowledgeDocuments.find(doc => doc.id === existingId && doc.department === user.department) : null;
   if (existingId && !old) throw Object.assign(new Error('Document not found in this department.'), { status: 404 });
 
   let storagePath = null;
   if (isRemoteStorageEnabled()) {
-    storagePath = `${user.collegeId || DEFAULT_COLLEGE_ID}/${user.department}/campus-sahayak/${id}${extension}`;
+    storagePath = `${user.department}/campus-sahayak/${id}${extension}`;
     await uploadStoredObject(storagePath, buffer, type);
   } else {
     fs.mkdirSync(KNOWLEDGE_DIR, { recursive: true });
@@ -338,7 +278,7 @@ async function saveKnowledgeDocument(user, body, existingId = null) {
   }
 
   const doc = {
-    id, collegeId: user.collegeId || DEFAULT_COLLEGE_ID, department: user.department, name, type, extension, size: buffer.length,
+    id, department: user.department, name, type, extension, size: buffer.length,
     uploadedAt: new Date().toISOString(), uploadedBy: user.name,
     pageMode: indexed.pageMode, embeddingStatus: indexed.embeddingStatus,
     ...(storagePath ? { storagePath } : {}),
@@ -361,7 +301,7 @@ async function saveKnowledgeDocument(user, body, existingId = null) {
   return publicKnowledgeDocument(doc);
 }
 
-function sanitizeDepartmentData(input, current, user, db) {
+function sanitizeDepartmentData(input, current, user) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Object.assign(new Error('Invalid department data.'), { status: 400 });
   const collections = ['events', 'resources', 'papers', 'suggestions', 'updates'];
   const result = { ...current, profile: { ...current.profile } };
@@ -382,7 +322,7 @@ function sanitizeDepartmentData(input, current, user, db) {
     });
   }
   result.profile.college = String(current.profile.college || 'Your College');
-  result.profile.course = findDepartment(user.department, user.collegeId, db).name;
+  result.profile.course = findDepartment(user.department).name;
   result.profile.semester = 'Department workspace';
   result.profile.year = current.profile.year || '';
   result.profile.student = user.name;
@@ -401,242 +341,27 @@ function validSemesterForProgramme(value, programme) {
 
 async function handleApi(req, res, url) {
   const route = url.pathname;
-  if (route === '/api/colleges' && req.method === 'GET') {
-    const db = await loadDatabaseAsync();
-    return sendJson(res, 200, { colleges: (db.colleges || []).map(item => ({ code: item.code, name: item.name })) });
-  }
-
   if (route === '/api/departments' && req.method === 'GET') {
-    const db = await loadDatabaseAsync();
-    const college = getCollegeByCode(db, url.searchParams.get('collegeCode'));
-    if (!college) return sendJson(res, 404, { error: 'College code not found.' });
-    return sendJson(res, 200, { departments: college.departments });
-  }
-
-  if (route === '/api/admin/college-config' && req.method === 'GET') {
-    const user = await authRequired(req, res);
-    if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can view college-wide account management.' });
-    const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!college) return sendJson(res, 404, { error: 'College configuration not found.' });
-    const collegeUsers = db.users.filter(item => (item.collegeId || DEFAULT_COLLEGE_ID) === college.id);
-    const programmesByDepartment = {};
-    for (const branch of college.departments) {
-      const departmentData = getDepartmentData(db, college.id, branch.id);
-      programmesByDepartment[branch.id] = (departmentData.programmes || []).map(programme => ({
-        id: programme.id, name: programme.name, semesterCount: programme.semesterCount,
-        sections: programme.sections || ['A']
-      }));
-    }
-    return sendJson(res, 200, {
-      college: { code: college.code, name: college.name, departments: college.departments, limits: college.limits },
-      usage: {
-        teachers: collegeUsers.filter(item => ['department', 'college_admin'].includes(item.role)).length,
-        students: collegeUsers.filter(item => item.role === 'student').length,
-        branches: college.departments.length
-      },
-      programmesByDepartment
-    });
-  }
-
-  if (route === '/api/admin/college-profile' && req.method === 'PUT') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-    const user = await authRequired(req, res);
-    if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can edit college identity settings.' });
-    const body = await readJson(req, 8 * 1024);
-    const name = String(body.name || '').trim().slice(0, 160);
-    const code = String(body.code || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
-    if (name.length < 2 || code.length < 3) return sendJson(res, 400, { error: 'College name must be at least 2 characters and college code at least 3 letters/numbers.' });
-    const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!college) return sendJson(res, 404, { error: 'College configuration not found.' });
-    if (db.colleges.some(item => item.id !== college.id && item.code === code)) return sendJson(res, 409, { error: 'That college code is already in use.' });
-    college.name = name;
-    college.code = code;
-    for (const branch of college.departments) {
-      const data = getDepartmentData(db, college.id, branch.id);
-      data.profile = { ...(data.profile || {}), college: name };
-      setDepartmentData(db, college.id, branch.id, data);
-    }
-    await saveDatabaseAsync(db);
-    return sendJson(res, 200, { ok: true, college: { name: college.name, code: college.code } });
-  }
-
-  if (route === '/api/admin/college-limits' && req.method === 'PUT') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-    const user = await authRequired(req, res);
-    if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can change college capacity settings.' });
-    const body = await readJson(req, 8 * 1024);
-    const limits = {
-      maxTeachers: Number(body.maxTeachers), maxStudents: Number(body.maxStudents),
-      maxBranches: Number(body.maxBranches), maxSectionsPerProgramme: Number(body.maxSectionsPerProgramme)
-    };
-    const ranges = { maxTeachers: 100000, maxStudents: 1000000, maxBranches: 500, maxSectionsPerProgramme: 200 };
-    for (const [key, max] of Object.entries(ranges)) {
-      if (!Number.isInteger(limits[key]) || limits[key] < 1 || limits[key] > max) return sendJson(res, 400, { error: `${key} must be a whole number from 1 to ${max}.` });
-    }
-    const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!college) return sendJson(res, 404, { error: 'College configuration not found.' });
-    const tenantUsers = db.users.filter(item => (item.collegeId || DEFAULT_COLLEGE_ID) === college.id);
-    const teacherCount = tenantUsers.filter(item => ['department', 'college_admin'].includes(item.role)).length;
-    const studentCount = tenantUsers.filter(item => item.role === 'student').length;
-    const highestSectionCount = Math.max(0, ...college.departments.flatMap(branch => getDepartmentData(db, college.id, branch.id).programmes || []).map(programme => (programme.sections || ['A']).length));
-    if (limits.maxTeachers < teacherCount || limits.maxStudents < studentCount || limits.maxBranches < college.departments.length || limits.maxSectionsPerProgramme < highestSectionCount) {
-      return sendJson(res, 400, { error: 'A new capacity cannot be lower than the current number of accounts, branches or configured sections.' });
-    }
-    college.limits = limits;
-    await saveDatabaseAsync(db);
-    return sendJson(res, 200, { ok: true, limits });
-  }
-
-  if (route === '/api/admin/branches' && req.method === 'POST') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-    const user = await authRequired(req, res);
-    if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can add a branch.' });
-    const body = await readJson(req, 8 * 1024);
-    const branchId = String(body.id || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
-    const branchName = String(body.name || '').trim().slice(0, 120);
-    if (branchId.length < 2 || branchName.length < 2) return sendJson(res, 400, { error: 'Enter a branch code and branch name (at least 2 characters each).' });
-    const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!college) return sendJson(res, 404, { error: 'College configuration not found.' });
-    if (college.departments.some(item => item.id === branchId)) return sendJson(res, 409, { error: 'That branch code already exists in this college.' });
-    if (college.departments.length >= college.limits.maxBranches) return sendJson(res, 409, { error: `Branch capacity reached (${college.limits.maxBranches}). Increase the configured branch limit first.` });
-    college.departments.push({ id: branchId, name: branchName });
-    setDepartmentData(db, college.id, branchId, emptyDepartmentData(branchName, college.name));
-    const key = tenantDepartmentKey(college.id, branchId);
-    db.emergencyContacts[key] = { emergency: { name: '', phone: '' }, security: { name: '', phone: '' }, warden: { name: '', phone: '' }, medical: { name: '', phone: '' }, counselling: { name: '', phone: '' }, mapUrl: '', safetyNote: '', offlineRules: '' };
-    db.campusSahayakAnalytics[key] = { queries: 0, unanswered: [], emergencyAlerts: 0, topicCounts: {}, recentEvents: [] };
-    for (const admin of db.users.filter(item => (item.collegeId || DEFAULT_COLLEGE_ID) === college.id && item.role === 'college_admin')) {
-      admin.assignments = Array.isArray(admin.assignments) ? admin.assignments : [];
-      if (!admin.assignments.some(item => item.department === branchId)) admin.assignments.push({ department: branchId, programmeId: '*', semester: '*', section: '*' });
-    }
-    await saveDatabaseAsync(db);
-    return sendJson(res, 201, { ok: true, branch: { id: branchId, name: branchName } });
-  }
-
-  if (route === '/api/admin/accounts/teacher' && req.method === 'POST') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-    const user = await authRequired(req, res);
-    if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can create teacher accounts.' });
-    const body = await readJson(req, 24 * 1024);
-    const name = String(body.name || '').trim().slice(0, 120);
-    const rawUsername = String(body.username || '').trim();
-    const username = /^[a-z0-9._-]{3,64}$/i.test(rawUsername) ? rawUsername.toLowerCase() : '';
-    const password = String(body.password || '');
-    const department = String(body.department || '').trim().toUpperCase();
-    const programmeId = String(body.programmeId || '').trim();
-    const semester = String(body.semester || '*').trim();
-    const section = String(body.section || '*').trim().toUpperCase();
-    if (name.length < 2 || username.length < 3 || password.length < 12) return sendJson(res, 400, { error: 'Enter a teacher name, a login ID of at least 3 characters and a password of at least 12 characters.' });
-    const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!college || !college.departments.some(item => item.id === department)) return sendJson(res, 400, { error: 'Choose a branch configured for this college.' });
-    const tenantUsers = db.users.filter(item => (item.collegeId || DEFAULT_COLLEGE_ID) === college.id);
-    if (tenantUsers.some(item => String(item.username || '').toLowerCase() === username)) return sendJson(res, 409, { error: 'That login ID is already used in this college.' });
-    const teacherCount = tenantUsers.filter(item => ['department', 'college_admin'].includes(item.role)).length;
-    if (teacherCount >= college.limits.maxTeachers) return sendJson(res, 409, { error: `Teacher/staff capacity reached (${college.limits.maxTeachers}). Increase this college's configured capacity before adding more accounts.` });
-    const branchData = getDepartmentData(db, college.id, department);
-    const programme = (branchData.programmes || []).find(item => item.id === programmeId);
-    if (!programme) return sendJson(res, 400, { error: 'Choose a course/programme already configured for this branch.' });
-    if (semester !== '*' && !validSemesterForProgramme(semester, programme)) return sendJson(res, 400, { error: `Choose All semesters or a semester from 1 to ${programme.semesterCount}.` });
-    if (section !== '*' && !(programme.sections || ['A']).includes(section)) return sendJson(res, 400, { error: 'Choose a section configured for this programme.' });
-    db.users.push({
-      id: crypto.randomUUID(), collegeId: college.id, name, username,
-      passwordHash: hashPassword(password), role: 'department', department,
-      assignments: [{ department, programmeId, semester, section }], section: '*',
-      createdAt: new Date().toISOString()
-    });
-    await saveDatabaseAsync(db);
-    return sendJson(res, 201, { ok: true, account: { name, username, role: 'department', department } });
-  }
-
-  if (route === '/api/admin/accounts/student' && req.method === 'POST') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-    const user = await authRequired(req, res);
-    if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can create student accounts.' });
-    const body = await readJson(req, 24 * 1024);
-    const name = String(body.name || '').trim().slice(0, 120);
-    const rawUsername = String(body.username || '').trim();
-    const username = /^[a-z0-9._-]{3,64}$/i.test(rawUsername) ? rawUsername.toLowerCase() : '';
-    const password = String(body.password || '');
-    const department = String(body.department || '').trim().toUpperCase();
-    const programmeId = String(body.programmeId || '').trim();
-    const semester = String(body.semester || '').trim();
-    const section = String(body.section || '').trim().toUpperCase();
-    if (name.length < 2 || username.length < 3 || password.length < 12) return sendJson(res, 400, { error: 'Enter a student name, a login ID of at least 3 characters and a password of at least 12 characters.' });
-    const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!college || !college.departments.some(item => item.id === department)) return sendJson(res, 400, { error: 'Choose a branch configured for this college.' });
-    const tenantUsers = db.users.filter(item => (item.collegeId || DEFAULT_COLLEGE_ID) === college.id);
-    if (tenantUsers.some(item => String(item.username || '').toLowerCase() === username)) return sendJson(res, 409, { error: 'That login ID is already used in this college.' });
-    const studentCount = tenantUsers.filter(item => item.role === 'student').length;
-    if (studentCount >= college.limits.maxStudents) return sendJson(res, 409, { error: `Student capacity reached (${college.limits.maxStudents}). Increase this college's configured capacity before adding more accounts.` });
-    const branchData = getDepartmentData(db, college.id, department);
-    const programme = (branchData.programmes || []).find(item => item.id === programmeId);
-    if (!programme) return sendJson(res, 400, { error: 'Choose a course/programme already configured for this branch.' });
-    if (!validSemesterForProgramme(semester, programme)) return sendJson(res, 400, { error: `Choose a semester from 1 to ${programme.semesterCount}.` });
-    if (!section || !(programme.sections || ['A']).includes(section)) return sendJson(res, 400, { error: 'Choose a section configured for this programme.' });
-    db.users.push({
-      id: crypto.randomUUID(), collegeId: college.id, name, username,
-      passwordHash: hashPassword(password), role: 'student', department,
-      programmeId: programme.id, programmeName: programme.name,
-      semester, section, createdAt: new Date().toISOString()
-    });
-    await saveDatabaseAsync(db);
-    return sendJson(res, 201, { ok: true, account: { name, username, role: 'student', department, programme: programme.name, semester, section } });
+    return sendJson(res, 200, { departments: DEPARTMENTS });
   }
 
   if (route === '/api/auth/login' && req.method === 'POST') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
     const body = await readJson(req, 32 * 1024);
-    const rawUsername = String(body.username || '').trim();
-    const username = /^[a-z0-9._-]{3,64}$/i.test(rawUsername) ? rawUsername.toLowerCase() : '';
-    const collegeCode = String(body.collegeCode || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 30);
-    const rateKey = `${collegeCode}:${username}`;
-    if (isRateLimited(req, rateKey)) return sendJson(res, 429, { error: 'Too many failed attempts. Try again in 15 minutes.' });
+    if (isRateLimited(req, body.email)) return sendJson(res, 429, { error: 'Too many failed attempts. Try again in 15 minutes.' });
+    const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
     const portal = String(body.portal || 'student');
+    const department = String(body.department || '').trim().toUpperCase();
     const db = await loadDatabaseAsync();
-    const college = getCollegeByCode(db, collegeCode);
-    const user = college ? db.users.find(entry => (entry.collegeId || DEFAULT_COLLEGE_ID) === college.id && String(entry.username || '').toLowerCase() === username) : null;
-    const validRole = user && (portal === 'student' ? user.role === 'student' : portal === 'department' && ['department', 'college_admin'].includes(user.role));
+    const user = db.users.find(entry => entry.email === email);
+    const validRole = user && (portal === 'student' ? user.role === 'student' && user.department === department : portal === 'department' && user.role === 'department' && user.department === department);
     if (!validRole || !verifyPassword(password, user.passwordHash)) {
-      recordFailedLogin(req, rateKey);
-      return sendJson(res, 401, { error: 'College code, login ID or password is incorrect.' });
+      recordFailedLogin(req, email);
+      return sendJson(res, 401, { error: 'Email, password or department does not match this login.' });
     }
-    loginAttempts.delete(`${req.socket.remoteAddress || 'unknown'}:${rateKey}`);
-    if (user.role !== 'student') {
-      const scopes = availableTeacherScopes(db, user);
-      if (!scopes.length) return sendJson(res, 403, { error: 'No branch or section has been assigned to this teacher account. Ask the college administrator to configure the assignment.' });
-      setSession(res, user, req);
-      return sendJson(res, 200, { requiresScope: true, scopes, teacherName: user.name });
-    }
+    loginAttempts.delete(`${req.socket.remoteAddress || 'unknown'}:${email}`);
     setSession(res, user, req);
-    return sendJson(res, 200, { user: publicUserFor(db, { ...user, activeScope: { department: user.department, section: user.section || 'A' } }) });
-  }
-
-  if (route === '/api/auth/select-scope' && req.method === 'POST') {
-    if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
-    const found = requestSession(req);
-    if (!found) return sendJson(res, 401, { error: 'Your login session expired. Please sign in again.' });
-    const db = await loadDatabaseAsync();
-    const stored = db.users.find(item => item.id === found.session.userId);
-    if (!stored || !['department', 'college_admin'].includes(stored.role)) return sendJson(res, 403, { error: 'Only teacher and administrator accounts can choose a teaching scope.' });
-    const scopes = availableTeacherScopes(db, stored);
-    const body = await readJson(req, 8 * 1024);
-    const choice = scopes.find(item => item.id === String(body.scopeId || ''));
-    if (!choice) return sendJson(res, 403, { error: 'That branch or section is not assigned to this account.' });
-    found.session.activeScope = { department: choice.department, programmeId: choice.programmeId, semester: choice.semester, section: choice.section };
-    const signedInUser = { ...stored, department: choice.department, departmentName: choice.departmentName, section: choice.section, activeScope: found.session.activeScope };
-    return sendJson(res, 200, { user: publicUserFor(db, signedInUser) });
+    return sendJson(res, 200, { user: publicUser(user) });
   }
 
   if (route === '/api/auth/logout' && req.method === 'POST') {
@@ -647,21 +372,16 @@ async function handleApi(req, res, url) {
   if (route === '/api/auth/me' && req.method === 'GET') {
     const user = await getSessionUser(req);
     if (!user) return sendJson(res, 200, { user: null });
-    const db = await loadDatabaseAsync();
-    return sendJson(res, 200, { user: publicUserFor(db, user) });
+    return sendJson(res, 200, { user: publicUser(user) });
   }
 
   if (route === '/api/attendance/programmes' && req.method === 'GET') {
     const user = await authRequired(req, res);
     if (!user) return;
     const db = await loadDatabaseAsync();
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
-    const availableProgrammes = (departmentData.programmes || []).filter(programme =>
-      (user.role === 'student' || !user.activeScope?.programmeId || user.activeScope.programmeId === '*' || user.activeScope.programmeId === programme.id) &&
-      (user.role === 'student' || user.section === '*' || (programme.sections || ['A']).includes(user.section))
-    );
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     return sendJson(res, 200, {
-      programmes: availableProgrammes,
+      programmes: departmentData.programmes || [],
       currentProgrammeId: user.role === 'student' ? (user.programmeId || '') : ''
     });
   }
@@ -669,28 +389,24 @@ async function handleApi(req, res, url) {
   if (route === '/api/attendance/programmes' && req.method === 'POST') {
     const user = await authRequired(req, res);
     if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can manage courses, semester counts and sections.' });
+    if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can manage courses and programmes.' });
     const body = await readJson(req, 24 * 1024);
     const name = String(body.name || '').trim().slice(0, 120);
     const code = String(body.code || '').trim().slice(0, 30);
     const semesterCount = Number(body.semesterCount);
-    const collegeDb = await loadDatabaseAsync();
-    const college = getCollegeById(collegeDb, user.collegeId);
-    const sections = [...new Set((Array.isArray(body.sections) ? body.sections : String(body.sections || 'A').split(',')).map(value => String(value).trim().toUpperCase()).filter(Boolean))];
-    if (!sections.length || sections.length > (college?.limits?.maxSectionsPerProgramme || 30)) return sendJson(res, 400, { error: `Configure between 1 and ${college?.limits?.maxSectionsPerProgramme || 30} sections for this programme.` });
     if (name.length < 2) return sendJson(res, 400, { error: 'Enter a course or programme name.' });
     if (!Number.isInteger(semesterCount) || semesterCount < 1 || semesterCount > 20) {
       return sendJson(res, 400, { error: 'Semester count must be a whole number from 1 to 20.' });
     }
     const db = await loadDatabaseAsync();
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     departmentData.programmes = Array.isArray(departmentData.programmes) ? departmentData.programmes : [];
     if (departmentData.programmes.some(item => item.name.toLowerCase() === name.toLowerCase() || (code && item.code && item.code.toLowerCase() === code.toLowerCase()))) {
       return sendJson(res, 409, { error: 'A course with this name or code already exists in this department.' });
     }
-    const programme = { id: crypto.randomUUID(), name, code, semesterCount, sections };
+    const programme = { id: crypto.randomUUID(), name, code, semesterCount };
     departmentData.programmes.push(programme);
-    setDepartmentData(db, user.collegeId, user.department, departmentData);
+    db.departments[user.department] = departmentData;
     await saveDatabaseAsync(db);
     return sendJson(res, 201, { ok: true, programme });
   }
@@ -699,30 +415,25 @@ async function handleApi(req, res, url) {
   if (programmeMatch && req.method === 'PUT') {
     const user = await authRequired(req, res);
     if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can manage courses, semester counts and sections.' });
+    if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can manage courses and programmes.' });
     const body = await readJson(req, 24 * 1024);
     const name = String(body.name || '').trim().slice(0, 120);
     const code = String(body.code || '').trim().slice(0, 30);
     const semesterCount = Number(body.semesterCount);
-    const sections = [...new Set((Array.isArray(body.sections) ? body.sections : String(body.sections || 'A').split(',')).map(value => String(value).trim().toUpperCase()).filter(Boolean))];
     if (name.length < 2) return sendJson(res, 400, { error: 'Enter a course or programme name.' });
     if (!Number.isInteger(semesterCount) || semesterCount < 1 || semesterCount > 20) {
       return sendJson(res, 400, { error: 'Semester count must be a whole number from 1 to 20.' });
     }
     const db = await loadDatabaseAsync();
-    const college = getCollegeById(db, user.collegeId);
-    if (!sections.length || sections.length > (college?.limits?.maxSectionsPerProgramme || 30)) return sendJson(res, 400, { error: `Configure between 1 and ${college?.limits?.maxSectionsPerProgramme || 30} sections for this programme.` });
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     const programmes = Array.isArray(departmentData.programmes) ? departmentData.programmes : [];
     const programme = programmes.find(item => item.id === programmeMatch[1]);
     if (!programme) return sendJson(res, 404, { error: 'Course or programme not found.' });
     if (programmes.some(item => item.id !== programme.id && (item.name.toLowerCase() === name.toLowerCase() || (code && item.code && item.code.toLowerCase() === code.toLowerCase())))) {
       return sendJson(res, 409, { error: 'Another course already uses this name or code.' });
     }
-    const assignedStudents = db.users.filter(item => item.role === 'student' && (item.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID) && item.department === user.department && item.programmeId === programme.id);
+    const assignedStudents = db.users.filter(item => item.role === 'student' && item.department === user.department && item.programmeId === programme.id);
     const recordedSessions = (departmentData.attendanceSessions || []).filter(session => session.programmeId === programme.id);
-    const removedUsedSection = assignedStudents.some(student => !(sections.includes(String(student.section || 'A')))) || recordedSessions.some(session => !(sections.includes(String(session.section || 'A'))));
-    if (removedUsedSection) return sendJson(res, 400, { error: 'A section with enrolled students or attendance history cannot be removed.' });
     const highestAssignedSemester = Math.max(0, ...assignedStudents.map(item => parseSemesterNumber(item.semester) || 0));
     const highestRecordedSemester = Math.max(0, ...recordedSessions.map(item => parseSemesterNumber(item.semester) || 0));
     const highestUsedSemester = Math.max(highestAssignedSemester, highestRecordedSemester);
@@ -732,11 +443,10 @@ async function handleApi(req, res, url) {
     programme.name = name;
     programme.code = code;
     programme.semesterCount = semesterCount;
-    programme.sections = sections;
     delete programme.legacy;
     assignedStudents.forEach(student => { student.programmeName = name; });
     recordedSessions.forEach(session => { session.programmeName = name; });
-    setDepartmentData(db, user.collegeId, user.department, departmentData);
+    db.departments[user.department] = departmentData;
     await saveDatabaseAsync(db);
     return sendJson(res, 200, { ok: true, programme });
   }
@@ -744,17 +454,17 @@ async function handleApi(req, res, url) {
   if (programmeMatch && req.method === 'DELETE') {
     const user = await authRequired(req, res);
     if (!user) return;
-    if (!isCollegeAdmin(user)) return sendJson(res, 403, { error: 'Only the college administrator can manage courses, semester counts and sections.' });
+    if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can manage courses and programmes.' });
     const db = await loadDatabaseAsync();
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     const programmes = Array.isArray(departmentData.programmes) ? departmentData.programmes : [];
     const programme = programmes.find(item => item.id === programmeMatch[1]);
     if (!programme) return sendJson(res, 404, { error: 'Course or programme not found.' });
-    const hasStudents = db.users.some(item => item.role === 'student' && (item.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID) && item.department === user.department && item.programmeId === programme.id);
+    const hasStudents = db.users.some(item => item.role === 'student' && item.department === user.department && item.programmeId === programme.id);
     const hasSessions = (departmentData.attendanceSessions || []).some(session => session.programmeId === programme.id);
     if (hasStudents || hasSessions) return sendJson(res, 409, { error: 'This course has student accounts or attendance history. It cannot be deleted until those records are moved.' });
     departmentData.programmes = programmes.filter(item => item.id !== programme.id);
-    setDepartmentData(db, user.collegeId, user.department, departmentData);
+    db.departments[user.department] = departmentData;
     await saveDatabaseAsync(db);
     return sendJson(res, 200, { ok: true });
   }
@@ -763,19 +473,19 @@ async function handleApi(req, res, url) {
     const user = await authRequired(req, res);
     if (!user) return;
     const db = await loadDatabaseAsync();
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     const sessions = Array.isArray(departmentData.attendanceSessions) ? departmentData.attendanceSessions : [];
 
     if (user.role === 'student') {
       const ownSessions = sessions
-        .filter(session => session.semester === user.semester && (session.programmeId || `legacy-${String(user.department).toLowerCase()}`) === user.programmeId && String(session.section || 'A') === String(user.section || 'A'))
+        .filter(session => session.semester === user.semester && (session.programmeId || `legacy-${String(user.department).toLowerCase()}`) === user.programmeId)
         .map(session => {
           const entry = (session.entries || []).find(item => item.studentId === user.id);
           return entry ? {
             id: session.id, date: session.date, subject: session.subject,
             period: session.period || '', topic: session.topic || '',
             programmeId: session.programmeId || '', programme: session.programmeName || user.programmeName || '',
-            semester: session.semester, section: session.section || 'A', status: entry.status
+            semester: session.semester, status: entry.status
           } : null;
         })
         .filter(Boolean)
@@ -798,20 +508,15 @@ async function handleApi(req, res, url) {
 
     const semester = String(url.searchParams.get('semester') || '').trim();
     const programmeId = String(url.searchParams.get('programmeId') || '').trim();
-    const section = String(url.searchParams.get('section') || '').trim().toUpperCase();
     const programme = (departmentData.programmes || []).find(item => item.id === programmeId);
     if (!programme) return sendJson(res, 400, { error: 'Select a valid course or programme.' });
     if (!validSemesterForProgramme(semester, programme)) return sendJson(res, 400, { error: `Choose a semester from 1 to ${programme.semesterCount} for ${programme.name}.` });
-    if (!section || !(programme.sections || ['A']).includes(section)) return sendJson(res, 400, { error: 'Select a valid section for this programme.' });
-    if (user.section !== '*' && user.section !== section) return sendJson(res, 403, { error: 'This section is not assigned to your teacher account.' });
-    if (user.activeScope?.programmeId && user.activeScope.programmeId !== '*' && user.activeScope.programmeId !== programmeId) return sendJson(res, 403, { error: 'This programme is not assigned to your teacher account.' });
-    if (user.activeScope?.semester && user.activeScope.semester !== '*' && user.activeScope.semester !== semester) return sendJson(res, 403, { error: 'This semester is not assigned to your teacher account.' });
     const students = db.users
-      .filter(item => item.role === 'student' && (item.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID) && item.department === user.department && item.programmeId === programmeId && item.semester === semester && String(item.section || 'A') === section)
-      .map(item => ({ id: item.id, name: item.name, loginId: item.username }))
+      .filter(item => item.role === 'student' && item.department === user.department && item.programmeId === programmeId && item.semester === semester)
+      .map(item => ({ id: item.id, name: item.name, email: item.email }))
       .sort((a, b) => a.name.localeCompare(b.name));
     const semesterSessions = sessions
-      .filter(session => session.semester === semester && (session.programmeId || `legacy-${String(user.department).toLowerCase()}`) === programmeId && String(session.section || 'A') === section)
+      .filter(session => session.semester === semester && (session.programmeId || `legacy-${String(user.department).toLowerCase()}`) === programmeId)
       .map(session => ({
         ...session,
         entries: (session.entries || []).map(entry => ({
@@ -821,7 +526,7 @@ async function handleApi(req, res, url) {
         }))
       }))
       .sort((a, b) => b.date.localeCompare(a.date) || a.subject.localeCompare(b.subject));
-    return sendJson(res, 200, { programme, semester, section, students, sessions: semesterSessions });
+    return sendJson(res, 200, { programme, semester, students, sessions: semesterSessions });
   }
 
   if (route === '/api/attendance' && req.method === 'POST') {
@@ -831,7 +536,6 @@ async function handleApi(req, res, url) {
     const body = await readJson(req, 512 * 1024);
     const semester = String(body.semester || '').trim();
     const programmeId = String(body.programmeId || '').trim();
-    const section = String(body.section || '').trim().toUpperCase();
     const subject = String(body.subject || '').trim().slice(0, 120);
     const date = String(body.date || '').trim();
     const period = String(body.period || '').trim().slice(0, 60);
@@ -845,15 +549,11 @@ async function handleApi(req, res, url) {
     if (!Array.isArray(body.records) || body.records.length > 500) return sendJson(res, 400, { error: 'Provide attendance status for each listed student.' });
 
     const db = await loadDatabaseAsync();
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     const programme = (departmentData.programmes || []).find(item => item.id === programmeId);
     if (!programme) return sendJson(res, 400, { error: 'Select a valid course or programme.' });
     if (!validSemesterForProgramme(semester, programme)) return sendJson(res, 400, { error: `Choose a semester from 1 to ${programme.semesterCount} for ${programme.name}.` });
-    if (!section || !(programme.sections || ['A']).includes(section)) return sendJson(res, 400, { error: 'Select a valid section for this programme.' });
-    if (user.section !== '*' && user.section !== section) return sendJson(res, 403, { error: 'This section is not assigned to your teacher account.' });
-    if (user.activeScope?.programmeId && user.activeScope.programmeId !== '*' && user.activeScope.programmeId !== programmeId) return sendJson(res, 403, { error: 'This programme is not assigned to your teacher account.' });
-    if (user.activeScope?.semester && user.activeScope.semester !== '*' && user.activeScope.semester !== semester) return sendJson(res, 403, { error: 'This semester is not assigned to your teacher account.' });
-    const roster = db.users.filter(item => item.role === 'student' && (item.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID) && item.department === user.department && item.programmeId === programmeId && item.semester === semester && String(item.section || 'A') === section);
+    const roster = db.users.filter(item => item.role === 'student' && item.department === user.department && item.programmeId === programmeId && item.semester === semester);
     if (!roster.length) return sendJson(res, 400, { error: `No student accounts are registered for ${programme.name}, ${semester} yet.` });
     const allowedIds = new Set(roster.map(item => item.id));
     const seen = new Set();
@@ -872,11 +572,11 @@ async function handleApi(req, res, url) {
 
     departmentData.attendanceSessions = Array.isArray(departmentData.attendanceSessions) ? departmentData.attendanceSessions : [];
     const session = {
-      id: crypto.randomUUID(), collegeId: user.collegeId || DEFAULT_COLLEGE_ID, department: user.department, programmeId, programmeName: programme.name, semester, section, subject, date,
+      id: crypto.randomUUID(), department: user.department, programmeId, programmeName: programme.name, semester, subject, date,
       period, topic, entries, markedBy: user.name, createdAt: new Date().toISOString()
     };
     departmentData.attendanceSessions.unshift(session);
-    setDepartmentData(db, user.collegeId, user.department, departmentData);
+    db.departments[user.department] = departmentData;
     await saveDatabaseAsync(db);
     return sendJson(res, 201, { ok: true, session: { ...session, entries: session.entries.length } });
   }
@@ -887,14 +587,12 @@ async function handleApi(req, res, url) {
     if (!user) return;
     if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can delete attendance sessions.' });
     const db = await loadDatabaseAsync();
-    const departmentData = getDepartmentData(db, user.collegeId, user.department);
+    const departmentData = db.departments[user.department] || emptyDepartmentData(user.department);
     const sessions = Array.isArray(departmentData.attendanceSessions) ? departmentData.attendanceSessions : [];
-    const target = sessions.find(session => session.id === attendanceMatch[1]);
-    if (!target) return sendJson(res, 404, { error: 'Attendance session not found.' });
-    if ((user.section !== '*' && String(target.section || 'A') !== user.section) || (user.activeScope?.programmeId && user.activeScope.programmeId !== '*' && target.programmeId !== user.activeScope.programmeId) || (user.activeScope?.semester && user.activeScope.semester !== '*' && target.semester !== user.activeScope.semester)) return sendJson(res, 403, { error: 'This attendance session is outside your assigned teaching scope.' });
     const filtered = sessions.filter(session => session.id !== attendanceMatch[1]);
+    if (filtered.length === sessions.length) return sendJson(res, 404, { error: 'Attendance session not found.' });
     departmentData.attendanceSessions = filtered;
-    setDepartmentData(db, user.collegeId, user.department, departmentData);
+    db.departments[user.department] = departmentData;
     await saveDatabaseAsync(db);
     return sendJson(res, 200, { ok: true });
   }
@@ -903,17 +601,17 @@ async function handleApi(req, res, url) {
     const user = await authRequired(req, res);
     if (!user) return;
     const db = await loadDatabaseAsync();
-    const stored = getDepartmentData(db, user.collegeId, user.department);
+    const stored = db.departments[user.department] || emptyDepartmentData(user.department);
     const data = { ...stored, profile: {
       ...stored.profile,
-      college: getCollegeById(db, user.collegeId)?.name || stored.profile.college || 'Your College',
-      course: user.role === 'student' ? (user.programmeName || findDepartment(user.department, user.collegeId, db).name) : findDepartment(user.department, user.collegeId, db).name,
+      college: process.env.COLLEGE_NAME || stored.profile.college || 'Your College',
+      course: user.role === 'student' ? (user.programmeName || findDepartment(user.department).name) : findDepartment(user.department).name,
       semester: user.role === 'student' ? user.semester : 'Department workspace',
       student: user.name
     } };
     // Attendance is exposed only through /api/attendance, which filters records per student.
     delete data.attendanceSessions;
-    return sendJson(res, 200, { data, user: publicUserFor(db, user) });
+    return sendJson(res, 200, { data, user: publicUser(user) });
   }
 
   if (route === '/api/data' && req.method === 'PUT') {
@@ -922,8 +620,8 @@ async function handleApi(req, res, url) {
     if (user.role !== 'department') return sendJson(res, 403, { error: 'Student accounts have read-only access. Department staff manage published content.' });
     const body = await readJson(req);
     const db = await loadDatabaseAsync();
-    const current = getDepartmentData(db, user.collegeId, user.department);
-    setDepartmentData(db, user.collegeId, user.department, sanitizeDepartmentData(body.data, current, user, db));
+    const current = db.departments[user.department] || emptyDepartmentData(user.department);
+    db.departments[user.department] = sanitizeDepartmentData(body.data, current, user);
     await saveDatabaseAsync(db);
     return sendJson(res, 200, { ok: true, savedAt: new Date().toISOString() });
   }
@@ -945,12 +643,12 @@ async function handleApi(req, res, url) {
     const db = await loadDatabaseAsync();
     let storagePath = null;
     if (isRemoteStorageEnabled()) {
-      storagePath = `${user.collegeId || DEFAULT_COLLEGE_ID}/${user.department}/notes/${id}${extension}`;
+      storagePath = `${user.department}/notes/${id}${extension}`;
       await uploadStoredObject(storagePath, bytes, type);
     } else {
       fs.writeFileSync(path.join(FILES_DIR, id + extension), bytes, { flag: 'wx', mode: 0o600 });
     }
-    db.files.push({ id, collegeId: user.collegeId || DEFAULT_COLLEGE_ID, department: user.department, name, type, size: bytes.length, extension, ...(storagePath ? { storagePath } : {}) });
+    db.files.push({ id, department: user.department, name, type, size: bytes.length, extension, ...(storagePath ? { storagePath } : {}) });
     try {
       await saveDatabaseAsync(db);
     } catch (error) {
@@ -966,7 +664,7 @@ async function handleApi(req, res, url) {
     const user = await authRequired(req, res);
     if (!user) return;
     const db = await loadDatabaseAsync();
-    const file = db.files.find(entry => entry.id === fileMatch[1] && canAccessDepartment(user, entry));
+    const file = db.files.find(entry => entry.id === fileMatch[1] && canAccessDepartment(user, entry.department));
     if (!file) return sendJson(res, 404, { error: 'File not found.' });
     const filePath = path.join(FILES_DIR, file.id + file.extension);
     if (req.method === 'DELETE') {
@@ -1007,11 +705,10 @@ async function handleApi(req, res, url) {
     const user = await authRequired(req, res);
     if (!user) return;
     const department = user.department;
-    const departmentKey = tenantDepartmentKey(user.collegeId || DEFAULT_COLLEGE_ID, department);
 
     if (route === '/api/campus-sahayak/documents' && req.method === 'GET') {
       const db = await loadDatabaseAsync();
-      const documents = db.knowledgeDocuments.filter(doc => doc.department === department && (doc.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID)).map(publicKnowledgeDocument).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
+      const documents = db.knowledgeDocuments.filter(doc => doc.department === department).map(publicKnowledgeDocument).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt));
       return sendJson(res, 200, { documents, aiConfigured: Boolean(process.env.AI_API_KEY && process.env.AI_CHAT_MODEL), embeddingsConfigured: Boolean(process.env.AI_API_KEY && process.env.AI_EMBEDDING_MODEL) });
     }
 
@@ -1036,7 +733,7 @@ async function handleApi(req, res, url) {
         if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can delete official knowledge documents.' });
         if (!requireSameOrigin(req)) return sendJson(res, 403, { error: 'Cross-origin request blocked.' });
         const db = await loadDatabaseAsync();
-        const doc = db.knowledgeDocuments.find(entry => entry.id === knowledgeMatch[1] && entry.department === department && (entry.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID));
+        const doc = db.knowledgeDocuments.find(entry => entry.id === knowledgeMatch[1] && entry.department === department);
         if (!doc) return sendJson(res, 404, { error: 'Document not found.' });
         db.knowledgeDocuments = db.knowledgeDocuments.filter(entry => entry.id !== doc.id);
         await saveDatabaseAsync(db);
@@ -1048,7 +745,7 @@ async function handleApi(req, res, url) {
 
     if (route === '/api/campus-sahayak/contacts' && req.method === 'GET') {
       const db = await loadDatabaseAsync();
-      const contacts = db.emergencyContacts[departmentKey] || {};
+      const contacts = db.emergencyContacts[department] || {};
       return sendJson(res, 200, { contacts, department, cachedAt: new Date().toISOString() });
     }
 
@@ -1058,7 +755,7 @@ async function handleApi(req, res, url) {
       const body = await readJson(req, 32 * 1024);
       const contacts = sanitizeEmergencyContacts(body.contacts);
       const db = await loadDatabaseAsync();
-      db.emergencyContacts[departmentKey] = contacts;
+      db.emergencyContacts[department] = contacts;
       await saveDatabaseAsync(db);
       return sendJson(res, 200, { contacts, savedAt: new Date().toISOString() });
     }
@@ -1072,9 +769,9 @@ async function handleApi(req, res, url) {
       const language = detectLanguage(question, String(body.language || 'auto'));
       const urgency = detectUrgency(question);
       const db = await loadDatabaseAsync();
-      const contacts = db.emergencyContacts[departmentKey] || {};
+      const contacts = db.emergencyContacts[department] || {};
       if (urgency) {
-        recordCampusQuery(db, departmentKey, { urgency: urgency.type, topic: urgency.type });
+        recordCampusQuery(db, department, { urgency: urgency.type, topic: urgency.type });
         await saveDatabaseAsync(db);
         return sendJson(res, 200, {
           mode: urgency.level, language, urgency: urgency.type,
@@ -1084,11 +781,11 @@ async function handleApi(req, res, url) {
           verifiedContactsOnly: true
         });
       }
-      const docs = db.knowledgeDocuments.filter(doc => doc.department === department && (doc.collegeId || DEFAULT_COLLEGE_ID) === (user.collegeId || DEFAULT_COLLEGE_ID));
+      const docs = db.knowledgeDocuments.filter(doc => doc.department === department);
       const flatChunks = docs.flatMap(doc => (doc.chunks || []).map(chunk => ({ ...chunk, documentId: doc.id, documentName: doc.name, pageMode: doc.pageMode })));
       const ranked = await rankChunks(question, flatChunks, 5);
       if (!ranked.length) {
-        recordCampusQuery(db, departmentKey, { unanswered: true, question, topic: classifyTopic(question) });
+        recordCampusQuery(db, department, { unanswered: true, question, topic: classifyTopic(question) });
         await saveDatabaseAsync(db);
         return sendJson(res, 200, { mode: 'general', language, answer: NOT_VERIFIED, sources: [], verified: false });
       }
@@ -1111,7 +808,7 @@ async function handleApi(req, res, url) {
         aiAvailable = false;
       }
       const isVerified = Boolean(answer && !answer.includes(NOT_VERIFIED));
-      recordCampusQuery(db, departmentKey, { unanswered: !isVerified, question, topic: classifyTopic(question) });
+      recordCampusQuery(db, department, { unanswered: !isVerified, question, topic: classifyTopic(question) });
       await saveDatabaseAsync(db);
       return sendJson(res, 200, { mode: 'general', language, answer, sources: sources.map(({ fullText, ...source }) => source), verified: isVerified, aiAvailable, retrieval: flatChunks.some(chunk => Array.isArray(chunk.embedding)) ? 'semantic+keyword' : 'keyword' });
     }
@@ -1119,12 +816,12 @@ async function handleApi(req, res, url) {
     if (route === '/api/campus-sahayak/analytics' && req.method === 'GET') {
       if (user.role !== 'department') return sendJson(res, 403, { error: 'Only department staff can view CampusSahayak analytics.' });
       const db = await loadDatabaseAsync();
-      return sendJson(res, 200, { analytics: db.campusSahayakAnalytics[departmentKey] || { queries: 0, unanswered: [], emergencyAlerts: 0, topicCounts: {}, recentEvents: [] } });
+      return sendJson(res, 200, { analytics: db.campusSahayakAnalytics[department] || { queries: 0, unanswered: [], emergencyAlerts: 0, topicCounts: {}, recentEvents: [] } });
     }
 
     if (route === '/api/campus-sahayak/offline-pack' && req.method === 'GET') {
       const db = await loadDatabaseAsync();
-      return sendJson(res, 200, { contacts: db.emergencyContacts[departmentKey] || {}, department, savedAt: new Date().toISOString() });
+      return sendJson(res, 200, { contacts: db.emergencyContacts[department] || {}, department, savedAt: new Date().toISOString() });
     }
   }
 

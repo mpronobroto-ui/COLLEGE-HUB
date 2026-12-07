@@ -1,35 +1,51 @@
-COLLEGE HUB 5.4.1 — SUPABASE / RENDER DEPLOYMENT
+COLLEGE HUB — NOTES PERSISTENCE UPDATE
 
-SUPABASE (ONE TIME)
-1. Open the Supabase project.
-2. Run supabase/setup.sql in SQL Editor if the project has not already been initialized.
-3. Check the college_hub_state table and private college-documents Storage bucket.
+BEFORE REPLACING THE CURRENT DEPLOYMENT
+1. If the current website still shows notes or attachments you need to keep, sign in with the department account.
+2. Open Settings > Backup & restore > Export backup. Keep the downloaded JSON file private.
+3. Do not upload any .env file or API secret to GitHub.
+
+SUPABASE SETUP (ONE TIME)
+1. Open the Supabase project used by College Hub.
+2. Open SQL Editor.
+3. Open supabase/setup.sql from this project, copy its full contents into the SQL Editor, and run it.
+   It creates the college_hub_state table and the private college-documents Storage bucket.
 
 RENDER ENVIRONMENT
-Keep these server-side values:
-  SUPABASE_URL = https://your-project-ref.supabase.co  (base URL; no /rest/v1/)
-  SUPABASE_SECRET_KEY = your server-only Supabase secret key
+Keep the existing SUPABASE_URL and SUPABASE_SECRET_KEY values. SUPABASE_URL must be the base project URL, without /rest/v1/.
+Add or confirm:
   SUPABASE_STORAGE_BUCKET = college-documents
   SUPABASE_STATE_TABLE = college_hub_state
 
-Do not expose the Supabase secret in browser code or GitHub. Do not commit .env.
+GITHUB AND RENDER DEPLOY
+1. Replace the repository project files with this updated college_hub folder. Make sure the new lib/storage.js, lib/database.js, supabase/setup.sql and updated server.js/app.js are included.
+2. Do not upload .env, API keys, or the data folder.
+3. For a repository whose package.json is at the repository root, leave Render Root Directory blank.
+4. Build Command: npm install && npm test && npm run seed-demo
+5. Start Command: npm start
+6. Save changes and deploy.
 
-GITHUB / DEPLOY
-1. Replace the repository files with this version's project files; package.json must be at the repository root.
-2. Keep Render Root Directory blank when package.json is at the repository root.
-3. Build Command: npm install && npm test && npm run seed-demo
-4. Start Command: npm start
-5. Save and deploy.
+AFTER DEPLOYMENT
+1. Open the deployed site and sign in to the department account.
+2. If you made an export backup before updating, open Settings > Backup & restore > Import backup and restore it.
+3. Upload a small test PDF with a subject name, such as Engineering Mathematics.
+4. Sign out and sign in using a student account from the same department. The note should appear in Notes & materials and the subject should appear in that section's filter.
+5. Open Supabase Table Editor and confirm college_hub_state has one row. Open Storage and confirm the file appears in the private college-documents bucket.
+6. Test again after a future redeploy to confirm persistence.
 
-MULTI-COLLEGE / ACCOUNT SETUP
-- Supabase-backed deployments skip demo seeding unless ENABLE_DEMO_SEED=true.
-- For a new college, a platform operator configures NEW_COLLEGE_* environment values on a trusted machine and runs npm run create-college. This adds a tenant and its first college administrator.
-- Existing college without an administrator: use COLLEGE_CODE, COLLEGE_ADMIN_USERNAME, COLLEGE_ADMIN_PASSWORD (12+ characters) and npm run create-college-admin from a trusted setup computer.
-- College administrator then opens Settings -> Manage this college to set college name/code, capacity limits, add branches, and create teacher/student accounts.
-- Teachers log in with college code + unique Login ID + password, then choose one of their assigned branch/course/semester/section workspaces. Email is not a login identifier.
+IMPORTANT
+- Notes are department-specific. A student sees notes published by the matching department, not notes from another department.
+- The Notes filter is populated from subjects that have notes in that department. The CA Papers filter is populated from subjects that have papers in that department. The project does not guess an official curriculum list; add a resource/paper with each subject to make it appear.
+- New uploads and deletes use Supabase after the SQL setup and deployment are complete.
+- Old files that disappeared from Render's temporary disk cannot be recovered by this update. Restore them from an exported backup if you have one.
+- Keep the Supabase secret key only in Render's server-side environment variables. Never put it in browser code or GitHub.
 
-CAPACITY OPTIONS
-Each tenant has maxTeachers, maxStudents, maxBranches, maxSectionsPerProgramme. College administrators can adjust these limits subject to current usage. Courses and their semester count/section list are configured in Attendance -> Course & programme settings.
+BUILD TEST SAFETY NOTE
+The API test suites use isolated temporary local data and deliberately remove Supabase environment variables before starting the test server. This prevents `npm test` during a Render build from reading or modifying the live College Hub Supabase database or Storage bucket. The Supabase persistence tests use mocked HTTP requests and do not contact your project.
 
-SECURITY / DATA STORAGE
-Structured data is in one college_hub_state JSONB row and attachments are in the private bucket. Application-layer tenant filters are covered by tests, but this is still a prototype/pilot storage design. Before running large colleges in production, migrate the data to normalized tables with database-enforced RLS, backups, audit logs and concurrency handling.
+
+LOGIN / DEMO ACCOUNT NOTE (v5.3.1)
+- For a Supabase-backed Render deployment, set DEMO_PASSWORD in Render to a private value at least 12 characters long before using the build command above.
+- The updated seed-demo script saves demo accounts through Supabase, the same source used by live login.
+- Sign in with student.demo@collegehub.demo (Student portal, AIML) or aiml.department@collegehub.demo (Department portal, AIML), using the private DEMO_PASSWORD value.
+- If you do not want public demo usernames on a real institution deployment, do not run npm run seed-demo; instead provision verified accounts using the create-department-user and create-student-user scripts from a trusted computer with the Supabase variables set.

@@ -1,26 +1,23 @@
 # College Hub — contest submission overview
 
 ## Problem
-College information is often scattered across notices, PDFs, department groups and handwritten schedules. Students waste time finding the correct information and may rely on outdated or unverified messages. Multi-campus and multi-college organisations also need different academic structures, user capacities and section arrangements.
+College information is often scattered across notices, PDFs, department groups and handwritten schedules. Students waste time finding the correct information and may rely on outdated or unverified messages.
 
 ## Solution
-College Hub provides college-separated, branch-separated student and staff workspaces. Each college has a unique code, its own Login IDs, teacher/student accounts, branches, courses, semesters, sections, notes, papers and attendance. No Gmail/email login is used. Teachers authenticate with a college-issued Login ID and password, then select one of their assigned branch/course/semester/section workspaces.
-
-College administrators can customise college name/code and capacities, add branches, issue teacher and student accounts, and configure course-specific semester counts and sections. CampusSahayak adds a multilingual, source-cited assistant that searches uploaded college documents, abstains when it cannot verify a claim, and displays configured emergency contacts without relying on the language model for emergency decisions.
+College Hub provides department-separated student and staff workspaces. CampusSahayak adds a multilingual, source-cited assistant that searches only uploaded department documents, abstains when it cannot verify a claim, and provides configured emergency contacts without relying on the language model for emergency decisions.
 
 ## Demonstrable features
-- Student and teacher/staff sign-in using college code + unique Login ID + password (no email login).
-- College admin console for account provisioning, branch setup, college identity and capacity limits.
-- Tenant-scoped teacher workspace selection after login.
-- Multiple courses per branch, each with its own 1–20 semester count and section list.
-- Semester calendar, notes, CA papers, attendance, topic matching and announcements.
+- Student and department sign-in with server-side role and department checks.
+- Semester calendar, notes, CA papers, topic matching and announcements.
 - CampusSahayak chat in English, Hindi and Hinglish.
-- PDF, DOCX and TXT upload, text extraction, indexing and source citations.
+- PDF, DOCX and TXT upload, text extraction, indexing and citations.
+- Optional embeddings and RAG generation using a server-side AI API key.
 - Emergency contact configuration, call links, map link and offline contact pack.
 - Browser voice input/output where supported.
+- Department-level query analytics and unanswered-question feedback.
 
 ## Run and demonstrate
-See the root README and `MULTI_COLLEGE_SETUP_GUIDE.md` for account setup, tenant provisioning and deployment. Run `npm test` before presentation. Use only college-approved source documents and verified campus contacts for a live demonstration.
+See the root README for local setup, AI environment variables, PDF extraction setup and demo account details. Run `npm test` before presentation. Use only college-approved source documents and verified campus contacts for a live demonstration.
 
 ## Honest limitations
-The current prototype persists structured app data in a single Supabase `college_hub_state` JSONB row and applies tenant separation in server-side application code. It is not yet a normalized multi-tenant SaaS database with database-enforced RLS on every business table. It should be demonstrated as a prototype or controlled pilot, not represented as enterprise-scale production infrastructure. Before large-scale college adoption, migrate to normalized tables with RLS, constraints, backups, audit logs and concurrent-write handling. It does not have official SIS integration, biometric attendance, automatic emergency dispatch or built-in email/SMS account recovery.
+The current version uses a JSON-backed local database and vector arrays; it is a contest prototype, not a production multi-tenant service. It does not have an independent global super-admin, automatic OCR, live timetable integration, automatic emergency dispatch, or a dedicated managed vector database. Emergency contacts must be supplied by the college. AI answers are supported by retrieved excerpts but still require human verification for critical matters.

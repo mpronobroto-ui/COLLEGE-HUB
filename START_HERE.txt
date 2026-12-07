@@ -1,45 +1,30 @@
-COLLEGE HUB 5.4.1 — MULTI-COLLEGE / NO EMAIL LOGIN
+COLLEGE HUB 5.3.1 + CAMPUS SAHAYAK + CONFIGURABLE COURSES & ATTENDANCE
 
-LOGIN
-- Choose your college using its college code.
-- Choose Student or Teacher / staff.
-- Enter the unique Login ID issued by the college and the private password.
-- Email/Gmail is not used as a login ID.
-- After teacher login, choose one of the branch/course/semester/section workspaces assigned to that teacher.
+LOCAL RUN
+1. Open this folder in a terminal.
+2. Run: npm run seed-demo
+3. Run: npm start
+4. Open: http://localhost:8080
 
-COLLEGE ADMINISTRATION
-- College administrators open Settings -> Manage this college.
-- Update college name and unique college code.
-- Set maximum teacher/staff accounts, student accounts, branches and sections per course.
-- Add branches.
-- Create teacher/staff accounts and issue them a unique Login ID + initial password.
-- Create students and assign branch, course, semester and section.
-- Configure each course's independent semester count and sections under Attendance -> Course & programme settings.
+LOCAL DEMO LOGIN
+Password: CollegeHub-Demo-2026!
+Student: student.demo@collegehub.demo (Student portal; choose AIML)
+AIML department: aiml.department@collegehub.demo (Department portal; choose AIML)
+CSE department: cse.department@collegehub.demo (Department portal; choose CSE)
+ECE department: ece.department@collegehub.demo (Department portal; choose ECE)
 
-LOCAL DEMO ONLY
-Run npm run seed-demo, then npm start. Open http://localhost:8080.
-College code: DEFAULT
-College administrator Login ID: admin.demo
-Teacher Login IDs: cse.staff.demo / aiml.staff.demo / ece.staff.demo
-Student Login ID: student.demo
-Local demo password: CollegeHub-Demo-2026!
+DEPLOYED SUPABASE LOGIN
+For a Supabase-backed Render deployment, set a private DEMO_PASSWORD environment variable (at least 12 characters) in Render. The seed script now writes demo users to the Supabase state row, rather than only to Render's temporary local file. Use that private DEMO_PASSWORD for the demo accounts above.
 
-Do not use demo identities or the demo password at a real college. Supabase-backed deployments skip demo seeding unless ENABLE_DEMO_SEED=true. Use a private DEMO_PASSWORD only for an isolated test deployment.
+COURSES / PROGRAMMES AND ATTENDANCE
+- Department staff open Attendance -> Course & programme settings.
+- Add each course with its own semester count (1-20). A four-semester course and an eight-semester course can exist in the same department.
+- Student accounts must be provisioned with department + course/programme + semester.
+- Students can see only their own attendance. Rosters are isolated by department, course/programme and semester.
+- Existing accounts without a course assignment are migrated into a clearly named legacy course; configure it to the actual course.
+- Attendance remains in the existing Supabase college_hub_state table. No additional SQL is required.
 
-MULTI-COLLEGE SETUP
-- A platform operator registers each new college tenant with `npm run create-college` from a trusted computer connected to Supabase.
-- That creates the college tenant and its first college administrator.
-- The college administrator can then manage the college's name/code, limits, branches, teachers and students from Settings.
-- Read MULTI_COLLEGE_SETUP_GUIDE.md before configuring the first real institution.
-
-RENDER
-Build: npm install && npm test && npm run seed-demo
-Start: npm start
-Keep Root Directory blank when package.json is at the repository root.
-
-SECURITY
-Do not upload .env, passwords or Supabase secret keys to GitHub. Give each person their own Login ID and password. This build uses one Supabase JSONB state row and is a prototype/pilot, not a production-scale SIS database.
-
-
-FIRST-TIME SUPABASE + RENDER COLLEGE REGISTRATION
-Read FIRST_TIME_SETUP_GUIDE.md. SQL Editor creates the schema; npm run create-college provisions the first college and College Admin using the app password hashing.
+IMPORTANT
+- Demo accounts are for testing only. Use verified institution-managed accounts for real students and staff.
+- Never put .env files, passwords or Supabase secret keys in GitHub or browser code.
+- If you do not want demo accounts on a deployed instance, remove `npm run seed-demo` from the Render build command and provision actual accounts using the admin scripts from a trusted computer connected to Supabase.

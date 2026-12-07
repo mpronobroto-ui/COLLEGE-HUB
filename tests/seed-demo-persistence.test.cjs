@@ -58,23 +58,21 @@ test('seed-demo persists demo users to the Supabase state row', async () => {
         SUPABASE_SECRET_KEY: 'sb_secret_mock_only',
         SUPABASE_STATE_TABLE: 'college_hub_state',
         SUPABASE_STORAGE_BUCKET: 'college-documents',
-        DEMO_PASSWORD: password,
-        ENABLE_DEMO_SEED: 'true'
+        DEMO_PASSWORD: password
       }
     });
 
     assert.equal(result.code, 0, `${result.stdout}\n${result.stderr}`);
     assert.ok(savedState, 'expected a Supabase state row to be written');
     const expected = [
-      ['admin.demo', 'college_admin', 'CSE'],
-      ['cse.staff.demo', 'department', 'CSE'],
-      ['aiml.staff.demo', 'department', 'AIML'],
-      ['ece.staff.demo', 'department', 'ECE'],
-      ['student.demo', 'student', 'AIML']
+      ['cse.department@collegehub.demo', 'department', 'CSE'],
+      ['aiml.department@collegehub.demo', 'department', 'AIML'],
+      ['ece.department@collegehub.demo', 'department', 'ECE'],
+      ['student.demo@collegehub.demo', 'student', 'AIML']
     ];
-    for (const [loginId, role, department] of expected) {
-      const user = savedState.users.find(item => item.username === loginId);
-      assert.ok(user, `missing seeded account ${loginId}`);
+    for (const [email, role, department] of expected) {
+      const user = savedState.users.find(item => item.email === email);
+      assert.ok(user, `missing seeded account ${email}`);
       assert.equal(user.role, role);
       assert.equal(user.department, department);
       assert.equal(verifyPassword(password, user.passwordHash), true);
@@ -100,8 +98,7 @@ test('seed-demo refuses the public default password on Supabase deployments', as
       COLLEGE_HUB_DATA_DIR: tempDir,
       SUPABASE_URL: `http://127.0.0.1:${port}`,
       SUPABASE_SECRET_KEY: 'sb_secret_mock_only',
-      SUPABASE_STATE_TABLE: 'college_hub_state',
-      ENABLE_DEMO_SEED: 'true'
+      SUPABASE_STATE_TABLE: 'college_hub_state'
     });
     const result = await run(process.execPath, ['scripts/seed-demo.js'], { cwd: path.join(__dirname, '..'), env });
     assert.notEqual(result.code, 0);
