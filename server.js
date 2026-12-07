@@ -784,12 +784,7 @@ async function handleApi(req, res, url) {
       const docs = db.knowledgeDocuments.filter(doc => doc.department === department);
       const flatChunks = docs.flatMap(doc => (doc.chunks || []).map(chunk => ({ ...chunk, documentId: doc.id, documentName: doc.name, pageMode: doc.pageMode })));
       const ranked = await rankChunks(question, flatChunks, 5);
-      if (!ranked.length) {
-        recordCampusQuery(db, department, { unanswered: true, question, topic: classifyTopic(question) });
-        await saveDatabaseAsync(db);
-        return sendJson(res, 200, { mode: 'general', language, answer: NOT_VERIFIED, sources: [], verified: false });
-      }
-      const sources = ranked.slice(0, 4).map((item, index) => ({
+      const sources = ranked.slice(0, 3).map((item, index) => ({
         id: `S${index + 1}`,
         documentId: item.chunk.documentId,
         documentName: item.chunk.documentName,
@@ -799,6 +794,43 @@ async function handleApi(req, res, url) {
         fullText: item.chunk.text,
         score: Number(item.score.toFixed(3))
       }));
+
+      // CA suggestions and previous papers are stored in the department workspace,
+      // separately from the document-search index. Include them for CA-related questions.
+      const caQuestion = /\b(ca|class assessment|continuous assessment|internal assessment|suggestions?|important topics?|previous papers?|question papers?)\b/i.test(question);
+      const departmentData = db.departments?.[department] || {};
+      const caSuggestions = Array.isArray(departmentData.suggestions) ? departmentData.suggestions : [];
+      const caPapers = Array.isArray(departmentData.papers) ? departmentData.papers : [];
+      if (caQuestion && caSuggestions.length) {
+        const questionLower = question.toLowerCase();
+        const mentionedSubjects = [...new Set([...caSuggestions, ...caPapers]
+          .map(item => String(item.subject || '').trim()).filter(Boolean))]
+          .filter(subject => questionLower.includes(subject.toLowerCase()));
+        const selectedSuggestions = mentionedSubjects.length
+          ? caSuggestions.filter(item => mentionedSubjects.some(subject => String(item.subject || '').toLowerCase() === subject.toLowerCase()))
+          : caSuggestions;
+        const selectedPapers = mentionedSubjects.length
+          ? caPapers.filter(item => mentionedSubjects.some(subject => String(item.subject || '').toLowerCase() === subject.toLowerCase()))
+          : caPapers;
+        const structuredLines = [
+          'DEPARTMENT-ENTERED CA SUGGESTIONS (these are suggestions entered by department staff, not guaranteed exam questions):',
+          ...selectedSuggestions.map((item, index) => `${index + 1}. Subject: ${item.subject || 'Not specified'}; Suggested topic: ${item.topic || item.title || 'Not specified'}; Keywords: ${item.keywords || 'None'}`),
+          '',
+          'SAVED PREVIOUS CA PAPERS (use only as historical practice-paper evidence):',
+          ...selectedPapers.slice(0, 30).map((item, index) => `${index + 1}. Subject: ${item.subject || 'Not specified'}; Paper: ${item.title || 'Untitled'}; CA: ${item.ca || 'Not specified'}; Year: ${item.year || 'Not specified'}; Description/tags: ${item.description || item.tags || 'None'}`)
+        ].join('\n');
+        sources.push({
+          id: `S${sources.length + 1}`, documentId: null,
+          documentName: 'Department CA suggestions and previous papers',
+          page: null, pageLabel: 'Department workspace records',
+          excerpt: structuredLines.slice(0, 500), fullText: structuredLines, score: 1
+        });
+      }
+      if (!sources.length) {
+        recordCampusQuery(db, department, { unanswered: true, question, topic: classifyTopic(question) });
+        await saveDatabaseAsync(db);
+        return sendJson(res, 200, { mode: 'general', language, answer: NOT_VERIFIED, sources: [], verified: false });
+      }
       let answer = '';
       let aiAvailable = Boolean(process.env.AI_API_KEY && process.env.AI_CHAT_MODEL);
       try { answer = await generateGroundedAnswer(question, language, sources); }

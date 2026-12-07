@@ -1,0 +1,11 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+const assistant = fs.readFileSync(path.join(__dirname, '..', 'lib', 'campus-sahayak.js'), 'utf8');
+assert.match(server, /departmentData\.suggestions/);
+assert.match(server, /departmentData\.papers/);
+assert.match(server, /Department CA suggestions and previous papers/);
+assert.match(assistant, /not confirmed or guaranteed exam questions/);
+console.log('CA suggestion context integration checks passed');
